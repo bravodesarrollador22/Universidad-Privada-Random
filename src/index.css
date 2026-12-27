@@ -1,0 +1,41 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Universidad Privada Random — paleta derivada del escudo institucional */
+  --color-upr-navy: #162642;
+  --color-upr-navy-hover: #0f1b30;
+  --color-upr-navy-deep: #0c1322;
+  --color-upr-plum: #4c1d4c;
+  --color-upr-plum-hover: #3a153a;
+  --color-upr-gold: #c9a24a;
+  --color-upr-gold-soft: #d9bb73;
+  --color-upr-cyan: #56b4d3;
+  --color-upr-ivory: #f6f3ec;
+  --color-upr-ivory-dark: #ebe5d8;
+  --color-upr-logout: #b83227;
+  --color-upr-logout-hover: #96261d;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
