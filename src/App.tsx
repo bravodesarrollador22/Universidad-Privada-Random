@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlumnoViews } from './components/AlumnoViews';
 import { DocenteViews } from './components/DocenteViews';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -9,18 +9,25 @@ import { ProfileModal } from './components/ProfileModal';
 import { hashPassword } from './data/seedData';
 import { testConnection } from './firebase';
 import {
-  deleteCursoFromFirestore,
-  deleteNoticiaFromFirestore,
+  bootstrapCloudSync,
+  deleteCursoFromCloud,
+  deleteNoticiaFromCloud,
+  deleteUserFromCloud,
   getSavedSessionUserId,
   getSavedTheme,
-  isFirebaseAdminActive,
   loadPortalState,
-  pullPublishedFromFirestore,
+  pushConfigToCloud,
+  pushCursoToCloud,
+  pushFullStateToCloud,
+  pushNoticiaToCloud,
+  pushRegistrosBatchToCloud,
+  pushRegistroToCloud,
+  pushSolicitudToCloud,
+  pushUserToCloud,
   savePortalState,
   saveSessionUserId,
   saveTheme,
-  syncConfigToFirestore,
-  syncNoticiaToFirestore,
+  subscribeToPortalCloud,
 } from './services/portalStore';
 import {
   AlumnoTab,
@@ -38,6 +45,7 @@ import {
   PortalUser,
   RecordStatus,
   Registro,
+  SolicitudModificacion,
   UserRole,
 } from './types';
 
@@ -50,6 +58,11 @@ function PortalApp() {
   const [activeTab, setActiveTab] = useState<PortalTab>('inicio');
   const [selectedRegistroId, setSelectedRegistroId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  const stateRef = useRef<PortalState | null>(null);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   // Sync Tailwind v4 `.dark` class on <html>
   useEffect(() => {
@@ -62,44 +75,62 @@ function PortalApp() {
     saveTheme(theme);
   }, [theme]);
 
-  // Boot portal state + Firestore reachability check
+  // Boot portal state, safely migrate/merge with Cloud Firestore, then attach live listeners
   useEffect(() => {
     let active = true;
+    let unsubscribe: (() => void) | null = null;
+
     (async () => {
-      const initial = await loadPortalState();
+      const local = await loadPortalState();
       if (!active) return;
 
-      const remotePatch = await pullPublishedFromFirestore(initial);
-      const merged: PortalState = remotePatch ? { ...initial, ...remotePatch } : initial;
+      await testConnection();
+      const synced = await bootstrapCloudSync(local);
       if (!active) return;
-      setState(merged);
-      if (remotePatch) {
-        savePortalState(merged);
-      }
+
+      stateRef.current = synced;
+      setState(synced);
 
       const savedId = getSavedSessionUserId();
       if (savedId) {
-        const found = merged.users.find((u) => u.id === savedId);
+        const found = synced.users.find((u) => u.id === savedId);
         if (found) {
           setCurrentUser(found);
         }
       }
 
-      await testConnection();
+      unsubscribe = subscribeToPortalCloud((patch) => {
+        if (!active) return;
+        setState((prev) => {
+          if (!prev) return prev;
+          const next: PortalState = { ...prev, ...patch };
+          stateRef.current = next;
+          savePortalState(next);
+          return next;
+        });
+        if (patch.users) {
+          setCurrentUser((prevUser) => {
+            if (!prevUser) return prevUser;
+            return patch.users?.find((u) => u.id === prevUser.id) || prevUser;
+          });
+        }
+      });
     })();
 
     return () => {
       active = false;
+      if (unsubscribe) unsubscribe();
     };
   }, []);
 
-  const persistState = (updater: (prev: PortalState) => PortalState) => {
-    setState((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      savePortalState(next);
-      return next;
-    });
+  const persistState = (updater: (prev: PortalState) => PortalState): PortalState | null => {
+    const prev = stateRef.current;
+    if (!prev) return null;
+    const next = updater(prev);
+    stateRef.current = next;
+    setState(next);
+    savePortalState(next);
+    return next;
   };
 
   const handleToggleTheme = () => {
@@ -167,6 +198,7 @@ function PortalApp() {
       ...prev,
       users: prev.users.map((u) => (u.id === nextUser.id ? nextUser : u)),
     }));
+    void pushUserToCloud(nextUser);
   };
 
   // Student handlers
@@ -176,8 +208,9 @@ function PortalApp() {
   };
 
   const handleEnrollCourse = (curso: Curso) => {
-    if (!currentUser || !state) return;
-    const already = state.registros.some(
+    if (!currentUser || !stateRef.current) return;
+    const current = stateRef.current;
+    const already = current.registros.some(
       (r) =>
         r.userId === currentUser.id &&
         r.cursoId === curso.id &&
@@ -196,28 +229,27 @@ function PortalApp() {
       anio: curso.anio,
       mes: curso.mes,
       docente: curso.docente,
-      periodo: state.config.cicloActivo,
+      periodo: current.config.cicloActivo,
       estadoDocente: 'en_curso',
       publicado: false,
       estado: 'en_curso',
     };
+    const updatedCurso: Curso = {
+      ...curso,
+      inscritos: curso.inscritos + 1,
+      estadoCurso: curso.estadoCurso === 'no_iniciado' ? 'en_curso' : curso.estadoCurso,
+    };
     persistState((prev) => ({
       ...prev,
       registros: [newReg, ...prev.registros],
-      cursos: prev.cursos.map((c) =>
-        c.id === curso.id
-          ? {
-              ...c,
-              inscritos: c.inscritos + 1,
-              estadoCurso: c.estadoCurso === 'no_iniciado' ? 'en_curso' : c.estadoCurso,
-            }
-          : c,
-      ),
+      cursos: prev.cursos.map((c) => (c.id === curso.id ? updatedCurso : c)),
     }));
+    void pushRegistroToCloud(newReg);
+    void pushCursoToCloud(updatedCurso);
   };
 
   const handleWithdrawCourse = (registroId: string) => {
-    persistState((prev) => {
+    const next = persistState((prev) => {
       const target = prev.registros.find((r) => r.id === registroId);
       return {
         ...prev,
@@ -235,6 +267,14 @@ function PortalApp() {
           : prev.cursos,
       };
     });
+    if (next) {
+      const updatedReg = next.registros.find((r) => r.id === registroId);
+      if (updatedReg) {
+        void pushRegistroToCloud(updatedReg);
+        const updatedCurso = next.cursos.find((c) => c.id === updatedReg.cursoId);
+        if (updatedCurso) void pushCursoToCloud(updatedCurso);
+      }
+    }
   };
 
   // Docente handlers: Guardar (solo docente) vs Publicar (visible a estudiantes + verde Concluido)
@@ -248,7 +288,7 @@ function PortalApp() {
     }[],
   ) => {
     const map = new Map(updates.map((u) => [u.registroId, u]));
-    persistState((prev) => ({
+    const next = persistState((prev) => ({
       ...prev,
       cursos: prev.cursos.map((c) =>
         c.id === cursoId && c.estadoCurso === 'no_iniciado'
@@ -263,11 +303,16 @@ function PortalApp() {
           detalle: patch.detalle,
           nota: patch.nota ?? undefined,
           estadoDocente: patch.estadoDocente,
-          // Keep student-facing state as 'en_curso' until teacher explicitly publishes
           estado: r.publicado ? patch.estadoDocente : 'en_curso',
         };
       }),
     }));
+    if (next) {
+      const updatedCurso = next.cursos.find((c) => c.id === cursoId);
+      if (updatedCurso) void pushCursoToCloud(updatedCurso);
+      const changedRegs = next.registros.filter((r) => map.has(r.id));
+      void pushRegistrosBatchToCloud(changedRegs);
+    }
   };
 
   const handlePublishCourseGrades = (
@@ -280,7 +325,7 @@ function PortalApp() {
     }[],
   ) => {
     const map = new Map(updates.map((u) => [u.registroId, u]));
-    persistState((prev) => ({
+    const next = persistState((prev) => ({
       ...prev,
       cursos: prev.cursos.map((c) =>
         c.id === cursoId
@@ -302,27 +347,32 @@ function PortalApp() {
         };
       }),
     }));
+    if (next) {
+      const updatedCurso = next.cursos.find((c) => c.id === cursoId);
+      if (updatedCurso) void pushCursoToCloud(updatedCurso);
+      const changedRegs = next.registros.filter((r) => map.has(r.id));
+      void pushRegistrosBatchToCloud(changedRegs);
+    }
   };
 
   const handleRequestGradeUnlock = (curso: Curso, motivo: string) => {
     if (!currentUser) return;
+    const nuevaSolicitud: SolicitudModificacion = {
+      id: `sol-${Date.now()}`,
+      cursoId: curso.id,
+      cursoCodigo: curso.codigo,
+      cursoNombre: curso.nombre,
+      docenteId: currentUser.id,
+      docenteNombre: currentUser.nombre,
+      motivo,
+      fecha: new Date().toISOString().slice(0, 10),
+      estado: 'pendiente',
+    };
     persistState((prev) => ({
       ...prev,
-      solicitudesModificacion: [
-        {
-          id: `sol-${Date.now()}`,
-          cursoId: curso.id,
-          cursoCodigo: curso.codigo,
-          cursoNombre: curso.nombre,
-          docenteId: currentUser.id,
-          docenteNombre: currentUser.nombre,
-          motivo,
-          fecha: new Date().toISOString().slice(0, 10),
-          estado: 'pendiente',
-        },
-        ...prev.solicitudesModificacion,
-      ],
+      solicitudesModificacion: [nuevaSolicitud, ...prev.solicitudesModificacion],
     }));
+    void pushSolicitudToCloud(nuevaSolicitud);
   };
 
   const handleResolveSolicitud = (
@@ -330,7 +380,7 @@ function PortalApp() {
     decision: 'aceptada' | 'rechazada',
     respuesta: string,
   ) => {
-    persistState((prev) => {
+    const next = persistState((prev) => {
       const target = prev.solicitudesModificacion.find((s) => s.id === solicitudId);
       return {
         ...prev,
@@ -353,20 +403,28 @@ function PortalApp() {
             : prev.cursos,
       };
     });
+    if (next) {
+      const updatedSol = next.solicitudesModificacion.find((s) => s.id === solicitudId);
+      if (updatedSol) {
+        void pushSolicitudToCloud(updatedSol);
+        if (decision === 'aceptada') {
+          const updatedCurso = next.cursos.find((c) => c.id === updatedSol.cursoId);
+          if (updatedCurso) void pushCursoToCloud(updatedCurso);
+        }
+      }
+    }
   };
 
   // Gestor handlers
-  const handleUpdateConfig = (next: PortalConfig) => {
-    persistState((prev) => ({ ...prev, config: next }));
-    if (isFirebaseAdminActive()) {
-      void syncConfigToFirestore(next);
-    }
+  const handleUpdateConfig = (nextConfig: PortalConfig) => {
+    const next = persistState((prev) => ({ ...prev, config: nextConfig }));
+    if (next) void pushConfigToCloud(next.config, next.catalogs);
   };
 
   const handleAddCatalogOption = (key: StringCatalogKey, value: string) => {
     const cleaned = value.trim();
     if (!cleaned) return;
-    persistState((prev) => {
+    const next = persistState((prev) => {
       const existing = prev.catalogs[key];
       if (existing.some((opt) => opt.toLowerCase() === cleaned.toLowerCase())) {
         return prev;
@@ -379,23 +437,25 @@ function PortalApp() {
         },
       };
     });
+    if (next) void pushConfigToCloud(next.config, next.catalogs);
   };
 
   const handleRemoveCatalogOption = (key: StringCatalogKey, value: string) => {
-    persistState((prev) => ({
+    const next = persistState((prev) => ({
       ...prev,
       catalogs: {
         ...prev.catalogs,
         [key]: prev.catalogs[key].filter((opt) => opt !== value),
       },
     }));
+    if (next) void pushConfigToCloud(next.config, next.catalogs);
   };
 
   const handleAddMateriaCatalog = (item: MateriaCatalogoItem) => {
     const codigo = item.codigo.trim().toUpperCase();
     const nombre = item.nombre.trim();
     if (!codigo || !nombre) return;
-    persistState((prev) => {
+    const next = persistState((prev) => {
       const filtered = prev.catalogs.materias.filter(
         (m) => m.codigo.toUpperCase() !== codigo,
       );
@@ -407,11 +467,12 @@ function PortalApp() {
         },
       };
     });
+    if (next) void pushConfigToCloud(next.config, next.catalogs);
   };
 
   const handleRemoveMateriaCatalog = (codigo: string) => {
     const target = codigo.trim().toUpperCase();
-    persistState((prev) => ({
+    const next = persistState((prev) => ({
       ...prev,
       catalogs: {
         ...prev.catalogs,
@@ -420,15 +481,20 @@ function PortalApp() {
         ),
       },
     }));
+    if (next) void pushConfigToCloud(next.config, next.catalogs);
   };
 
   const handleUpdateCourseEsquema = (cursoId: string, esquema: EsquemaNotas) => {
-    persistState((prev) => ({
+    const next = persistState((prev) => ({
       ...prev,
       cursos: prev.cursos.map((c) =>
         c.id === cursoId ? { ...c, esquemaNotas: esquema } : c,
       ),
     }));
+    if (next) {
+      const updatedCurso = next.cursos.find((c) => c.id === cursoId);
+      if (updatedCurso) void pushCursoToCloud(updatedCurso);
+    }
   };
 
   const handleSaveNoticia = (noticia: Noticia, isNew: boolean) => {
@@ -438,9 +504,7 @@ function PortalApp() {
         ? [noticia, ...prev.noticias]
         : prev.noticias.map((n) => (n.id === noticia.id ? noticia : n)),
     }));
-    if (isFirebaseAdminActive()) {
-      void syncNoticiaToFirestore(noticia, isNew);
-    }
+    void pushNoticiaToCloud(noticia);
   };
 
   const handleDeleteNoticia = (id: string) => {
@@ -448,9 +512,7 @@ function PortalApp() {
       ...prev,
       noticias: prev.noticias.filter((n) => n.id !== id),
     }));
-    if (isFirebaseAdminActive()) {
-      void deleteNoticiaFromFirestore(id);
-    }
+    void deleteNoticiaFromCloud(id);
   };
 
   const handleSaveCurso = (curso: Curso, isNew: boolean) => {
@@ -460,6 +522,7 @@ function PortalApp() {
         ? [curso, ...prev.cursos]
         : prev.cursos.map((c) => (c.id === curso.id ? curso : c)),
     }));
+    void pushCursoToCloud(curso);
   };
 
   const handleDeleteCurso = (id: string) => {
@@ -467,9 +530,7 @@ function PortalApp() {
       ...prev,
       cursos: prev.cursos.filter((c) => c.id !== id),
     }));
-    if (isFirebaseAdminActive()) {
-      void deleteCursoFromFirestore(id);
-    }
+    void deleteCursoFromCloud(id);
   };
 
   const handleCreateUser = async (
@@ -480,6 +541,7 @@ function PortalApp() {
     const passwordHash = await hashPassword(plainPassword, id);
     const created: PortalUser = { ...userData, id, passwordHash };
     persistState((prev) => ({ ...prev, users: [...prev.users, created] }));
+    void pushUserToCloud(created);
   };
 
   const handleUpdateUser = async (
@@ -488,7 +550,7 @@ function PortalApp() {
     newPlainPassword?: string,
   ) => {
     const newHash = newPlainPassword ? await hashPassword(newPlainPassword, id) : undefined;
-    persistState((prev) => ({
+    const next = persistState((prev) => ({
       ...prev,
       users: prev.users.map((u) => {
         if (u.id !== id) return u;
@@ -499,21 +561,32 @@ function PortalApp() {
         };
       }),
     }));
+    if (next) {
+      const updatedUser = next.users.find((u) => u.id === id);
+      if (updatedUser) void pushUserToCloud(updatedUser);
+    }
     if (currentUser?.id === id) {
       setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
     }
   };
 
   const handleDeleteUser = (id: string) => {
+    if (id === 'u-gestor-01') return;
     persistState((prev) => ({
       ...prev,
       users: prev.users.filter((u) => u.id !== id),
     }));
+    void deleteUserFromCloud(id);
+  };
+
+  const handleManualCloudSync = async () => {
+    if (!stateRef.current) return;
+    await pushFullStateToCloud(stateRef.current);
   };
 
   if (!state) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-white dark:bg-[#0c1322] text-slate-600 dark:text-slate-300 text-sm">
+      <div className="min-h-screen flex items-center justify-center bg-[#f6f3ec] dark:bg-[#0c1322] text-[#162642] dark:text-[#d8d3c8] text-sm">
         Cargando portal académico...
       </div>
     );
@@ -579,6 +652,7 @@ function PortalApp() {
             onUpdateUser={handleUpdateUser}
             onDeleteUser={handleDeleteUser}
             onResolveSolicitud={handleResolveSolicitud}
+            onManualCloudSync={handleManualCloudSync}
           />
         )}
       </PortalLayout>

@@ -29,145 +29,208 @@
       },
       "required": ["uid", "nombre", "email", "role", "createdAt", "updatedAt"]
     },
-    "PortalConfig": {
-      "title": "PortalConfig",
-      "description": "Global visibility toggles and upcoming messages managed by the portal administrator.",
+    "UprMeta": {
+      "title": "UprMeta",
+      "description": "Cloud initialization metadata preventing empty devices from overwriting real portal data.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "hasCustomData": { "type": "boolean" },
+        "schemaVersion": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initialized", "hasCustomData", "schemaVersion", "updatedAt"]
+    },
+    "UprConfig": {
+      "title": "UprConfig",
+      "description": "Synchronized global portal configuration and editable dropdown catalogs.",
       "type": "object",
       "properties": {
         "noticiasHabilitadas": { "type": "boolean" },
         "cursosHabilitados": { "type": "boolean" },
-        "seminariosHabilitados": { "type": "boolean" },
         "mensajeNoticias": { "type": "string", "minLength": 1, "maxLength": 200 },
         "mensajeCursos": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "cicloActivo": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cicloActivo": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "catalogs": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "noticiasHabilitadas",
         "cursosHabilitados",
-        "seminariosHabilitados",
         "mensajeNoticias",
         "mensajeCursos",
         "cicloActivo",
-        "ownerId",
+        "catalogs",
         "updatedAt"
       ]
     },
-    "Noticia": {
-      "title": "Noticia",
-      "description": "Institutional announcement or news article shown in the portal.",
+    "UprUser": {
+      "title": "UprUser",
+      "description": "Synchronized portal account with SHA-256 salted password hash.",
       "type": "object",
       "properties": {
-        "titulo": { "type": "string", "minLength": 3, "maxLength": 160 },
-        "resumen": { "type": "string", "minLength": 5, "maxLength": 400 },
-        "contenido": { "type": "string", "minLength": 5, "maxLength": 4000 },
-        "categoria": { "type": "string", "minLength": 2, "maxLength": 60 },
-        "autor": { "type": "string", "minLength": 2, "maxLength": 100 },
-        "fecha": { "type": "string", "minLength": 4, "maxLength": 40 },
-        "publicado": { "type": "boolean" },
-        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "usuario": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 160 },
+        "codigo": { "type": "string", "maxLength": 40 },
+        "carrera": { "type": "string", "maxLength": 140 },
+        "carreras": { "type": "array" },
+        "anio": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["alumno", "docente", "gestor"] },
+        "telefono": { "type": "string", "maxLength": 40 },
+        "avatarStyle": { "type": "string", "enum": ["silhouette", "initials"] },
+        "avatarColor": { "type": "string", "maxLength": 24 },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "authSource": { "type": "string", "enum": ["local", "firebase"] },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["titulo", "resumen", "contenido", "categoria", "autor", "fecha", "publicado", "ownerId", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "nombre",
+        "usuario",
+        "email",
+        "codigo",
+        "carrera",
+        "role",
+        "telefono",
+        "avatarStyle",
+        "avatarColor",
+        "updatedAt"
+      ]
     },
-    "Curso": {
-      "title": "Curso",
-      "description": "University course catalog item managed by the administrator.",
+    "UprNoticia": {
+      "title": "UprNoticia",
+      "description": "Synchronized institutional announcement.",
       "type": "object",
       "properties": {
-        "codigo": { "type": "string", "minLength": 2, "maxLength": 24 },
-        "nombre": { "type": "string", "minLength": 3, "maxLength": 140 },
-        "docente": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "horario": { "type": "string", "minLength": 2, "maxLength": 100 },
-        "creditos": { "type": "number" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "titulo": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "resumen": { "type": "string", "maxLength": 500 },
+        "contenido": { "type": "string", "maxLength": 5000 },
+        "categoria": { "type": "string", "maxLength": 80 },
+        "autor": { "type": "string", "maxLength": 120 },
+        "fecha": { "type": "string", "maxLength": 40 },
+        "publicado": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "titulo", "resumen", "contenido", "categoria", "autor", "fecha", "publicado", "updatedAt"]
+    },
+    "UprCurso": {
+      "title": "UprCurso",
+      "description": "Synchronized monthly course with dynamic 20/45/35 grade box schema.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "codigo": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "carrera": { "type": "string", "maxLength": 140 },
+        "anio": { "type": "string", "maxLength": 40 },
+        "mes": { "type": "string", "maxLength": 40 },
+        "docente": { "type": "string", "maxLength": 140 },
+        "horario": { "type": "string", "maxLength": 140 },
         "cupos": { "type": "number" },
         "inscritos": { "type": "number" },
-        "semestre": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "descripcion": { "type": "string", "maxLength": 1000 },
+        "descripcion": { "type": "string", "maxLength": 2000 },
         "publicado": { "type": "boolean" },
-        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
+        "estadoCurso": { "type": "string", "enum": ["no_iniciado", "en_curso", "concluido"] },
+        "notasPublicadas": { "type": "boolean" },
+        "notasBloqueadas": { "type": "boolean" },
+        "esquemaNotas": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["codigo", "nombre", "docente", "horario", "creditos", "cupos", "inscritos", "semestre", "publicado", "ownerId", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "codigo",
+        "nombre",
+        "carrera",
+        "anio",
+        "mes",
+        "docente",
+        "horario",
+        "cupos",
+        "inscritos",
+        "descripcion",
+        "publicado",
+        "estadoCurso",
+        "notasPublicadas",
+        "notasBloqueadas",
+        "esquemaNotas",
+        "updatedAt"
+      ]
     },
-    "Seminario": {
-      "title": "Seminario",
-      "description": "Seminar or workshop published for students and teachers.",
+    "UprRegistro": {
+      "title": "UprRegistro",
+      "description": "Synchronized student enrollment and 20/45/35 grade breakdown.",
       "type": "object",
       "properties": {
-        "titulo": { "type": "string", "minLength": 3, "maxLength": 160 },
-        "ponente": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "fecha": { "type": "string", "minLength": 4, "maxLength": 40 },
-        "hora": { "type": "string", "minLength": 3, "maxLength": 40 },
-        "modalidad": { "type": "string", "enum": ["Presencial", "Virtual", "Hibrido"] },
-        "lugar": { "type": "string", "minLength": 2, "maxLength": 140 },
-        "cupos": { "type": "number" },
-        "descripcion": { "type": "string", "maxLength": 1000 },
-        "publicado": { "type": "boolean" },
-        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["titulo", "ponente", "fecha", "hora", "modalidad", "lugar", "cupos", "publicado", "ownerId", "createdAt", "updatedAt"]
-    },
-    "Pago": {
-      "title": "Pago",
-      "description": "Student tuition or fee payment record (PII protected).",
-      "type": "object",
-      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "estudianteNombre": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "concepto": { "type": "string", "minLength": 3, "maxLength": 160 },
-        "periodo": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "monto": { "type": "number" },
-        "moneda": { "type": "string", "minLength": 2, "maxLength": 10 },
-        "vencimiento": { "type": "string", "minLength": 4, "maxLength": 40 },
-        "estado": { "type": "string", "enum": ["pagado", "pendiente", "vencido"] },
-        "metodo": { "type": "string", "maxLength": 60 },
-        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["userId", "estudianteNombre", "concepto", "periodo", "monto", "moneda", "vencimiento", "estado", "ownerId", "createdAt", "updatedAt"]
-    },
-    "Registro": {
-      "title": "Registro",
-      "description": "Student course enrollment and grade history entry.",
-      "type": "object",
-      "properties": {
-        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "estudianteNombre": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "estudianteNombre": { "type": "string", "minLength": 1, "maxLength": 140 },
         "cursoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "cursoCodigo": { "type": "string", "minLength": 2, "maxLength": 24 },
-        "cursoNombre": { "type": "string", "minLength": 3, "maxLength": 140 },
-        "docente": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "periodo": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "creditos": { "type": "number" },
+        "cursoCodigo": { "type": "string", "maxLength": 40 },
+        "cursoNombre": { "type": "string", "maxLength": 160 },
+        "carrera": { "type": "string", "maxLength": 140 },
+        "anio": { "type": "string", "maxLength": 40 },
+        "mes": { "type": "string", "maxLength": 40 },
+        "docente": { "type": "string", "maxLength": 140 },
+        "periodo": { "type": "string", "maxLength": 40 },
+        "detalle": { "type": "object" },
         "nota": { "type": "number" },
-        "asistencia": { "type": "number" },
+        "estadoDocente": { "type": "string", "enum": ["en_curso", "aprobado", "reprobado", "retirado"] },
+        "publicado": { "type": "boolean" },
+        "detallePublicado": { "type": "object" },
+        "notaPublicada": { "type": "number" },
         "estado": { "type": "string", "enum": ["en_curso", "aprobado", "reprobado", "retirado"] },
-        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "estudianteNombre", "cursoId", "cursoCodigo", "cursoNombre", "docente", "periodo", "creditos", "estado", "ownerId", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "userId",
+        "estudianteNombre",
+        "cursoId",
+        "cursoCodigo",
+        "cursoNombre",
+        "carrera",
+        "anio",
+        "mes",
+        "docente",
+        "periodo",
+        "estadoDocente",
+        "publicado",
+        "estado",
+        "updatedAt"
+      ]
     },
-    "InscripcionSeminario": {
-      "title": "InscripcionSeminario",
-      "description": "User registration to a published seminar or workshop.",
+    "UprSolicitud": {
+      "title": "UprSolicitud",
+      "description": "Synchronized teacher request to unlock published grades.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "seminarioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "estado": { "type": "string", "enum": ["inscrito", "cancelado"] },
-        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "createdAt": { "type": "string", "format": "date-time" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cursoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cursoCodigo": { "type": "string", "maxLength": 40 },
+        "cursoNombre": { "type": "string", "maxLength": 160 },
+        "docenteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docenteNombre": { "type": "string", "maxLength": 140 },
+        "motivo": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "fecha": { "type": "string", "maxLength": 40 },
+        "estado": { "type": "string", "enum": ["pendiente", "aceptada", "rechazada"] },
+        "respuestaGestor": { "type": "string", "maxLength": 1000 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "seminarioId", "estado", "ownerId", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "cursoId",
+        "cursoCodigo",
+        "cursoNombre",
+        "docenteId",
+        "docenteNombre",
+        "motivo",
+        "fecha",
+        "estado",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -177,35 +240,35 @@
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "User profiles containing PII; strictly restricted to owner or admin."
+      "description": "Firebase Auth user profiles (protected to owner or admin)."
     },
-    "/portalConfig/{configId}": {
-      "schema": { "$ref": "#/entities/PortalConfig" },
-      "description": "Portal content visibility switches and fallback messages."
+    "/uprMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/UprMeta" },
+      "description": "Cloud initialization sentinel metadata."
     },
-    "/noticias/{noticiaId}": {
-      "schema": { "$ref": "#/entities/Noticia" },
-      "description": "Institutional news items; public read only when publicado == true."
+    "/uprConfig/{configId}": {
+      "schema": { "$ref": "#/entities/UprConfig" },
+      "description": "Global portal config and catalogs synchronized across all devices."
     },
-    "/cursos/{cursoId}": {
-      "schema": { "$ref": "#/entities/Curso" },
-      "description": "Published university courses catalog."
+    "/uprUsers/{userId}": {
+      "schema": { "$ref": "#/entities/UprUser" },
+      "description": "Synchronized portal username/password accounts (hashed passwords only)."
     },
-    "/seminarios/{seminarioId}": {
-      "schema": { "$ref": "#/entities/Seminario" },
-      "description": "Published seminars and workshops."
+    "/uprNoticias/{noticiaId}": {
+      "schema": { "$ref": "#/entities/UprNoticia" },
+      "description": "Synchronized institutional announcements."
     },
-    "/pagos/{pagoId}": {
-      "schema": { "$ref": "#/entities/Pago" },
-      "description": "Student payment records; owner or admin read only."
+    "/uprCursos/{cursoId}": {
+      "schema": { "$ref": "#/entities/UprCurso" },
+      "description": "Synchronized courses and 20/45/35 grade box schemas."
     },
-    "/registros/{registroId}": {
-      "schema": { "$ref": "#/entities/Registro" },
-      "description": "Student enrollments and grade records; owner or admin read only."
+    "/uprRegistros/{registroId}": {
+      "schema": { "$ref": "#/entities/UprRegistro" },
+      "description": "Synchronized student enrollments and grades."
     },
-    "/inscripcionesSeminarios/{inscripcionId}": {
-      "schema": { "$ref": "#/entities/InscripcionSeminario" },
-      "description": "User seminar registrations; owner or admin read only."
+    "/uprSolicitudes/{solicitudId}": {
+      "schema": { "$ref": "#/entities/UprSolicitud" },
+      "description": "Synchronized grade modification requests."
     }
   }
 }

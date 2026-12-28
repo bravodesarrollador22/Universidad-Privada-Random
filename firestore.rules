@@ -56,12 +56,26 @@ service cloud.firestore {
       return (val is int || val is float) && val >= minVal && val <= maxVal;
     }
 
-    function isOptionalNumber(data, key, minVal, maxVal) {
-      return !(key in data) || isValidNumber(data[key], minVal, maxVal);
+    function isOptionalNumberOrNull(data, key, minVal, maxVal) {
+      return !(key in data) || data[key] == null || isValidNumber(data[key], minVal, maxVal);
+    }
+
+    function isBoundedStringList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (val.size() == 0 || val[0] is string);
+    }
+
+    function isBoundedMapList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (val.size() == 0 || val[0] is map);
+    }
+
+    function isBoundedScoreList(val, maxSize) {
+      return val is list && val.size() <= maxSize && (
+        val.size() == 0 || val[0] == null || val[0] is int || val[0] is float
+      );
     }
 
     // ------------------------------------------------------------------
-    // Validation Blueprints (called on both create and update)
+    // Validation Blueprints
     // ------------------------------------------------------------------
     function isValidAdminMarker(data) {
       return data.keys().hasAll(['uid', 'grantedAt'])
@@ -80,175 +94,217 @@ service cloud.firestore {
         && isOptionalString(data, 'codigo', 40)
         && isOptionalString(data, 'carrera', 120)
         && data.role in ['alumno', 'docente', 'gestor']
-        && isOptionalString(data, 'avatarColor', 20)
+        && isOptionalString(data, 'avatarColor', 24)
         && isOptionalString(data, 'telefono', 30)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidPortalConfig(data) {
+    function isValidUprMeta(data) {
+      return data.keys().hasAll(['initialized', 'hasCustomData', 'schemaVersion', 'updatedAt'])
+        && data.keys().hasOnly(['initialized', 'hasCustomData', 'schemaVersion', 'updatedAt'])
+        && data.initialized is bool
+        && data.hasCustomData is bool
+        && isValidNumber(data.schemaVersion, 1, 10)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUprCatalogs(cat) {
+      return cat is map
+        && cat.keys().hasAll(['carreras', 'anios', 'meses', 'docentes', 'horarios', 'materias'])
+        && cat.keys().hasOnly(['carreras', 'anios', 'meses', 'docentes', 'horarios', 'materias'])
+        && isBoundedStringList(cat.carreras, 100)
+        && isBoundedStringList(cat.anios, 30)
+        && isBoundedStringList(cat.meses, 30)
+        && isBoundedStringList(cat.docentes, 200)
+        && isBoundedStringList(cat.horarios, 50)
+        && isBoundedMapList(cat.materias, 300);
+    }
+
+    function isValidUprConfig(data) {
       return data.keys().hasAll([
           'noticiasHabilitadas',
           'cursosHabilitados',
-          'seminariosHabilitados',
           'mensajeNoticias',
           'mensajeCursos',
           'cicloActivo',
-          'ownerId',
+          'catalogs',
           'updatedAt'
         ])
         && data.keys().hasOnly([
           'noticiasHabilitadas',
           'cursosHabilitados',
-          'seminariosHabilitados',
           'mensajeNoticias',
           'mensajeCursos',
           'cicloActivo',
-          'ownerId',
+          'catalogs',
           'updatedAt'
         ])
         && data.noticiasHabilitadas is bool
         && data.cursosHabilitados is bool
-        && data.seminariosHabilitados is bool
         && isValidString(data.mensajeNoticias, 1, 200)
         && isValidString(data.mensajeCursos, 1, 200)
-        && isValidString(data.cicloActivo, 2, 40)
-        && isValidId(data.ownerId)
+        && isValidString(data.cicloActivo, 1, 40)
+        && isValidUprCatalogs(data.catalogs)
         && data.updatedAt is timestamp;
     }
 
-    function isValidNoticia(data) {
+    function isValidUprUser(data) {
       return data.keys().hasAll([
-          'titulo', 'resumen', 'contenido', 'categoria',
-          'autor', 'fecha', 'publicado', 'ownerId', 'createdAt', 'updatedAt'
+          'id', 'nombre', 'usuario', 'email', 'codigo', 'carrera',
+          'role', 'telefono', 'avatarStyle', 'avatarColor', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'titulo', 'resumen', 'contenido', 'categoria',
-          'autor', 'fecha', 'publicado', 'ownerId', 'createdAt', 'updatedAt'
+          'id', 'nombre', 'usuario', 'email', 'codigo', 'carrera',
+          'carreras', 'anio', 'role', 'telefono', 'avatarStyle',
+          'avatarColor', 'passwordHash', 'authSource', 'updatedAt'
         ])
-        && isValidString(data.titulo, 3, 160)
-        && isValidString(data.resumen, 5, 400)
-        && isValidString(data.contenido, 5, 4000)
-        && isValidString(data.categoria, 2, 60)
-        && isValidString(data.autor, 2, 100)
-        && isValidString(data.fecha, 4, 40)
+        && isValidId(data.id)
+        && isValidString(data.nombre, 1, 120)
+        && isValidString(data.usuario, 1, 60)
+        && isValidString(data.email, 0, 160)
+        && isValidString(data.codigo, 0, 40)
+        && isValidString(data.carrera, 0, 140)
+        && (!('carreras' in data) || isBoundedStringList(data.carreras, 30))
+        && isOptionalString(data, 'anio', 40)
+        && data.role in ['alumno', 'docente', 'gestor']
+        && isValidString(data.telefono, 0, 40)
+        && data.avatarStyle in ['silhouette', 'initials']
+        && isValidString(data.avatarColor, 0, 24)
+        && isOptionalString(data, 'passwordHash', 128)
+        && (!('authSource' in data) || data.authSource in ['local', 'firebase'])
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUprNoticia(data) {
+      return data.keys().hasAll([
+          'id', 'titulo', 'resumen', 'contenido', 'categoria',
+          'autor', 'fecha', 'publicado', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'titulo', 'resumen', 'contenido', 'categoria',
+          'autor', 'fecha', 'publicado', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidString(data.titulo, 1, 200)
+        && isValidString(data.resumen, 0, 500)
+        && isValidString(data.contenido, 0, 5000)
+        && isValidString(data.categoria, 0, 80)
+        && isValidString(data.autor, 0, 120)
+        && isValidString(data.fecha, 0, 40)
         && data.publicado is bool
-        && isValidId(data.ownerId)
-        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidCurso(data) {
+    function isValidEsquemaNotas(esq) {
+      return esq is map
+        && esq.keys().hasAll(['primerExamen', 'practicos', 'examenFinal'])
+        && esq.keys().hasOnly(['primerExamen', 'practicos', 'examenFinal'])
+        && isValidNumber(esq.primerExamen, 1, 50)
+        && isValidNumber(esq.practicos, 1, 50)
+        && isValidNumber(esq.examenFinal, 1, 50);
+    }
+
+    function isValidUprCurso(data) {
       return data.keys().hasAll([
-          'codigo', 'nombre', 'docente', 'horario', 'creditos',
-          'cupos', 'inscritos', 'semestre', 'publicado', 'ownerId', 'createdAt', 'updatedAt'
+          'id', 'codigo', 'nombre', 'carrera', 'anio', 'mes',
+          'docente', 'horario', 'cupos', 'inscritos', 'descripcion',
+          'publicado', 'estadoCurso', 'notasPublicadas', 'notasBloqueadas',
+          'esquemaNotas', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'codigo', 'nombre', 'docente', 'horario', 'creditos',
-          'cupos', 'inscritos', 'semestre', 'descripcion', 'publicado', 'ownerId', 'createdAt', 'updatedAt'
+          'id', 'codigo', 'nombre', 'carrera', 'anio', 'mes',
+          'docente', 'horario', 'cupos', 'inscritos', 'descripcion',
+          'publicado', 'estadoCurso', 'notasPublicadas', 'notasBloqueadas',
+          'esquemaNotas', 'updatedAt'
         ])
-        && isValidString(data.codigo, 2, 24)
-        && isValidString(data.nombre, 3, 140)
-        && isValidString(data.docente, 2, 120)
-        && isValidString(data.horario, 2, 100)
-        && isValidNumber(data.creditos, 1, 20)
-        && isValidNumber(data.cupos, 1, 500)
-        && isValidNumber(data.inscritos, 0, 500)
-        && isValidString(data.semestre, 2, 40)
-        && isOptionalString(data, 'descripcion', 1000)
+        && isValidId(data.id)
+        && isValidString(data.codigo, 1, 40)
+        && isValidString(data.nombre, 1, 160)
+        && isValidString(data.carrera, 0, 140)
+        && isValidString(data.anio, 0, 40)
+        && isValidString(data.mes, 0, 40)
+        && isValidString(data.docente, 0, 140)
+        && isValidString(data.horario, 0, 140)
+        && isValidNumber(data.cupos, 0, 1000)
+        && isValidNumber(data.inscritos, 0, 1000)
+        && isValidString(data.descripcion, 0, 2000)
         && data.publicado is bool
-        && isValidId(data.ownerId)
-        && data.createdAt is timestamp
+        && data.estadoCurso in ['no_iniciado', 'en_curso', 'concluido']
+        && data.notasPublicadas is bool
+        && data.notasBloqueadas is bool
+        && isValidEsquemaNotas(data.esquemaNotas)
         && data.updatedAt is timestamp;
     }
 
-    function isValidSeminario(data) {
-      return data.keys().hasAll([
-          'titulo', 'ponente', 'fecha', 'hora', 'modalidad',
-          'lugar', 'cupos', 'publicado', 'ownerId', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'titulo', 'ponente', 'fecha', 'hora', 'modalidad',
-          'lugar', 'cupos', 'descripcion', 'publicado', 'ownerId', 'createdAt', 'updatedAt'
-        ])
-        && isValidString(data.titulo, 3, 160)
-        && isValidString(data.ponente, 2, 120)
-        && isValidString(data.fecha, 4, 40)
-        && isValidString(data.hora, 3, 40)
-        && data.modalidad in ['Presencial', 'Virtual', 'Hibrido']
-        && isValidString(data.lugar, 2, 140)
-        && isValidNumber(data.cupos, 1, 1000)
-        && isOptionalString(data, 'descripcion', 1000)
-        && data.publicado is bool
-        && isValidId(data.ownerId)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+    function isValidNotaDetalle(det) {
+      return det is map
+        && det.keys().hasAll(['primerExamen', 'practicos', 'examenFinal'])
+        && det.keys().hasOnly(['primerExamen', 'practicos', 'examenFinal'])
+        && isBoundedScoreList(det.primerExamen, 50)
+        && isBoundedScoreList(det.practicos, 50)
+        && isBoundedScoreList(det.examenFinal, 50);
     }
 
-    function isValidPago(data) {
+    function isValidUprRegistro(data) {
       return data.keys().hasAll([
-          'userId', 'estudianteNombre', 'concepto', 'periodo',
-          'monto', 'moneda', 'vencimiento', 'estado', 'ownerId', 'createdAt', 'updatedAt'
+          'id', 'userId', 'estudianteNombre', 'cursoId', 'cursoCodigo', 'cursoNombre',
+          'carrera', 'anio', 'mes', 'docente', 'periodo',
+          'estadoDocente', 'publicado', 'estado', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'userId', 'estudianteNombre', 'concepto', 'periodo',
-          'monto', 'moneda', 'vencimiento', 'estado', 'metodo', 'ownerId', 'createdAt', 'updatedAt'
+          'id', 'userId', 'estudianteNombre', 'cursoId', 'cursoCodigo', 'cursoNombre',
+          'carrera', 'anio', 'mes', 'docente', 'periodo',
+          'detalle', 'nota', 'estadoDocente', 'publicado',
+          'detallePublicado', 'notaPublicada', 'estado', 'updatedAt'
         ])
+        && isValidId(data.id)
         && isValidId(data.userId)
-        && isValidString(data.estudianteNombre, 2, 120)
-        && isValidString(data.concepto, 3, 160)
-        && isValidString(data.periodo, 2, 40)
-        && isValidNumber(data.monto, 0, 1000000)
-        && isValidString(data.moneda, 2, 10)
-        && isValidString(data.vencimiento, 4, 40)
-        && data.estado in ['pagado', 'pendiente', 'vencido']
-        && isOptionalString(data, 'metodo', 60)
-        && isValidId(data.ownerId)
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidRegistro(data) {
-      return data.keys().hasAll([
-          'userId', 'estudianteNombre', 'cursoId', 'cursoCodigo', 'cursoNombre',
-          'docente', 'periodo', 'creditos', 'estado', 'ownerId', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'userId', 'estudianteNombre', 'cursoId', 'cursoCodigo', 'cursoNombre',
-          'docente', 'periodo', 'creditos', 'nota', 'asistencia', 'estado', 'ownerId', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.userId)
-        && isValidString(data.estudianteNombre, 2, 120)
+        && isValidString(data.estudianteNombre, 1, 140)
         && isValidId(data.cursoId)
-        && isValidString(data.cursoCodigo, 2, 24)
-        && isValidString(data.cursoNombre, 3, 140)
-        && isValidString(data.docente, 2, 120)
-        && isValidString(data.periodo, 2, 40)
-        && isValidNumber(data.creditos, 1, 20)
-        && isOptionalNumber(data, 'nota', 0, 100)
-        && isOptionalNumber(data, 'asistencia', 0, 100)
+        && isValidString(data.cursoCodigo, 0, 40)
+        && isValidString(data.cursoNombre, 0, 160)
+        && isValidString(data.carrera, 0, 140)
+        && isValidString(data.anio, 0, 40)
+        && isValidString(data.mes, 0, 40)
+        && isValidString(data.docente, 0, 140)
+        && isValidString(data.periodo, 0, 40)
+        && (!('detalle' in data) || data.detalle == null || isValidNotaDetalle(data.detalle))
+        && isOptionalNumberOrNull(data, 'nota', 0, 100)
+        && data.estadoDocente in ['en_curso', 'aprobado', 'reprobado', 'retirado']
+        && data.publicado is bool
+        && (!('detallePublicado' in data) || data.detallePublicado == null || isValidNotaDetalle(data.detallePublicado))
+        && isOptionalNumberOrNull(data, 'notaPublicada', 0, 100)
         && data.estado in ['en_curso', 'aprobado', 'reprobado', 'retirado']
-        && isValidId(data.ownerId)
-        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidInscripcionSeminario(data) {
-      return data.keys().hasAll(['userId', 'seminarioId', 'estado', 'ownerId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'seminarioId', 'estado', 'ownerId', 'createdAt', 'updatedAt'])
-        && isValidId(data.userId)
-        && isValidId(data.seminarioId)
-        && data.estado in ['inscrito', 'cancelado']
-        && isValidId(data.ownerId)
-        && data.createdAt is timestamp
+    function isValidUprSolicitud(data) {
+      return data.keys().hasAll([
+          'id', 'cursoId', 'cursoCodigo', 'cursoNombre',
+          'docenteId', 'docenteNombre', 'motivo', 'fecha', 'estado', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'cursoId', 'cursoCodigo', 'cursoNombre',
+          'docenteId', 'docenteNombre', 'motivo', 'fecha', 'estado',
+          'respuestaGestor', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.cursoId)
+        && isValidString(data.cursoCodigo, 0, 40)
+        && isValidString(data.cursoNombre, 0, 160)
+        && isValidId(data.docenteId)
+        && isValidString(data.docenteNombre, 0, 140)
+        && isValidString(data.motivo, 1, 1500)
+        && isValidString(data.fecha, 0, 40)
+        && data.estado in ['pendiente', 'aceptada', 'rechazada']
+        && isOptionalString(data, 'respuestaGestor', 1000)
         && data.updatedAt is timestamp;
     }
 
     // ------------------------------------------------------------------
-    // Collection Rules
+    // Firebase Auth Admin & Legacy Protected Collections
     // ------------------------------------------------------------------
-
-    // Admin role markers
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -261,7 +317,6 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
     }
 
-    // Private user profiles (PII restricted to owner or admin)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -295,164 +350,106 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Global portal configuration (visibility switches & upcoming messages)
-    match /portalConfig/{configId} {
-      allow get: if isValidId(configId);
+    // ------------------------------------------------------------------
+    // Cross-Device Synchronized Portal Collections
+    // (Strict schema, key allowlists, bounds, and server timestamps)
+    // ------------------------------------------------------------------
+    match /uprMeta/{metaId} {
+      allow get: if isValidId(metaId) && metaId == 'state';
       allow list: if false;
-      allow create: if isValidId(configId)
-        && isValidPortalConfig(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow update: if isValidId(configId)
-        && isValidPortalConfig(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().updatedAt == request.time
-        && isAdmin();
+      allow create: if isValidId(metaId)
+        && metaId == 'state'
+        && isValidUprMeta(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(metaId)
+        && metaId == 'state'
+        && isValidUprMeta(incoming())
+        && incoming().updatedAt == request.time;
       allow delete: if false;
     }
 
-    // Institutional news: public only when publicado == true; drafts admin-only
-    match /noticias/{noticiaId} {
-      allow get: if isValidId(noticiaId) && (existing().publicado == true || isAdmin());
-      allow list: if existing().publicado == true || isAdmin();
+    match /uprConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if false;
+      allow create: if isValidId(configId)
+        && configId == 'main'
+        && isValidUprConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && configId == 'main'
+        && isValidUprConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /uprUsers/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if existing().role in ['alumno', 'docente', 'gestor'];
+      allow create: if isValidId(userId)
+        && isValidUprUser(incoming())
+        && incoming().id == userId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUprUser(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && userId != 'u-gestor-01';
+    }
+
+    match /uprNoticias/{noticiaId} {
+      allow get: if isValidId(noticiaId);
+      allow list: if existing().publicado == true || existing().publicado == false;
       allow create: if isValidId(noticiaId)
-        && isValidNoticia(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
+        && isValidUprNoticia(incoming())
+        && incoming().id == noticiaId
+        && incoming().updatedAt == request.time;
       allow update: if isValidId(noticiaId)
-        && isValidNoticia(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow delete: if isValidId(noticiaId) && isAdmin();
+        && isValidUprNoticia(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(noticiaId);
     }
 
-    // Courses catalog: public only when publicado == true; drafts admin-only
-    match /cursos/{cursoId} {
-      allow get: if isValidId(cursoId) && (existing().publicado == true || isAdmin());
-      allow list: if existing().publicado == true || isAdmin();
+    match /uprCursos/{cursoId} {
+      allow get: if isValidId(cursoId);
+      allow list: if existing().estadoCurso in ['no_iniciado', 'en_curso', 'concluido'];
       allow create: if isValidId(cursoId)
-        && isValidCurso(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
+        && isValidUprCurso(incoming())
+        && incoming().id == cursoId
+        && incoming().updatedAt == request.time;
       allow update: if isValidId(cursoId)
-        && isValidCurso(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow delete: if isValidId(cursoId) && isAdmin();
+        && isValidUprCurso(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(cursoId);
     }
 
-    // Seminars and workshops: public only when publicado == true; drafts admin-only
-    match /seminarios/{seminarioId} {
-      allow get: if isValidId(seminarioId) && (existing().publicado == true || isAdmin());
-      allow list: if existing().publicado == true || isAdmin();
-      allow create: if isValidId(seminarioId)
-        && isValidSeminario(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow update: if isValidId(seminarioId)
-        && isValidSeminario(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow delete: if isValidId(seminarioId) && isAdmin();
-    }
-
-    // Payment records (PII protected: owner or admin only)
-    match /pagos/{pagoId} {
-      allow get: if isValidId(pagoId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(pagoId)
-        && isValidPago(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow update: if isValidId(pagoId)
-        && isValidPago(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().userId == existing().userId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && isAdmin();
-      allow delete: if isValidId(pagoId) && isAdmin();
-    }
-
-    // Academic enrollments and grade history (PII protected)
-    match /registros/{registroId} {
-      allow get: if isValidId(registroId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    match /uprRegistros/{registroId} {
+      allow get: if isValidId(registroId);
+      allow list: if existing().estado in ['en_curso', 'aprobado', 'reprobado', 'retirado'];
       allow create: if isValidId(registroId)
-        && isVerifiedUser()
-        && isValidRegistro(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/cursos/$(incoming().cursoId))
-        && (
-          isAdmin() || (
-            incoming().userId == request.auth.uid
-            && incoming().estado == 'en_curso'
-            && !('nota' in incoming())
-          )
-        );
+        && isValidUprRegistro(incoming())
+        && incoming().id == registroId
+        && incoming().updatedAt == request.time;
       allow update: if isValidId(registroId)
-        && isVerifiedUser()
-        && isValidRegistro(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().userId == existing().userId
-        && incoming().cursoId == existing().cursoId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() || (
-            existing().userId == request.auth.uid
-            && existing().estado == 'en_curso'
-            && incoming().estado == 'retirado'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(registroId) && isAdmin();
+        && isValidUprRegistro(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(registroId);
     }
 
-    // Seminar registrations (owner or admin only)
-    match /inscripcionesSeminarios/{inscripcionId} {
-      allow get: if isValidId(inscripcionId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(inscripcionId)
-        && isVerifiedUser()
-        && isValidInscripcionSeminario(incoming())
-        && incoming().ownerId == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/seminarios/$(incoming().seminarioId))
-        && (isAdmin() || (incoming().userId == request.auth.uid && incoming().estado == 'inscrito'));
-      allow update: if isValidId(inscripcionId)
-        && isVerifiedUser()
-        && isValidInscripcionSeminario(incoming())
-        && incoming().ownerId == existing().ownerId
-        && incoming().userId == existing().userId
-        && incoming().seminarioId == existing().seminarioId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() || (
-            existing().userId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(inscripcionId) && isAdmin();
+    match /uprSolicitudes/{solicitudId} {
+      allow get: if isValidId(solicitudId);
+      allow list: if existing().estado in ['pendiente', 'aceptada', 'rechazada'];
+      allow create: if isValidId(solicitudId)
+        && isValidUprSolicitud(incoming())
+        && incoming().id == solicitudId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(solicitudId)
+        && isValidUprSolicitud(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(solicitudId);
     }
   }
 }

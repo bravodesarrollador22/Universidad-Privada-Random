@@ -43,6 +43,7 @@ interface GestorViewsProps {
   ) => Promise<void>;
   onDeleteUser: (id: string) => void;
   onResolveSolicitud: (solicitudId: string, decision: 'aceptada' | 'rechazada', respuesta: string) => void;
+  onManualCloudSync?: () => Promise<void>;
 }
 
 const ROLE_OPTIONS = [
@@ -73,8 +74,10 @@ export function GestorViews({
   onUpdateUser,
   onDeleteUser,
   onResolveSolicitud,
+  onManualCloudSync,
 }: GestorViewsProps) {
   const [notice, setNotice] = useState<string | null>(null);
+  const [syncingCloud, setSyncingCloud] = useState(false);
 
   // Config draft
   const [mensajeNoticias, setMensajeNoticias] = useState(state.config.mensajeNoticias);
@@ -302,12 +305,32 @@ export function GestorViews({
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-sm font-mono"
               />
             </div>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-[#162642] hover:bg-[#0f1b30] text-white text-xs font-semibold cursor-pointer"
-            >
-              Guardar textos
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#162642] hover:bg-[#0f1b30] text-white text-xs font-semibold cursor-pointer"
+              >
+                Guardar textos
+              </button>
+              {onManualCloudSync && (
+                <button
+                  type="button"
+                  disabled={syncingCloud}
+                  onClick={async () => {
+                    setSyncingCloud(true);
+                    try {
+                      await onManualCloudSync();
+                      flash('Todos los datos locales fueron sincronizados en la nube.');
+                    } finally {
+                      setSyncingCloud(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-lg border border-[#c9a24a]/60 bg-[#f6f3ec] dark:bg-[#1a2844] text-[#162642] dark:text-[#d9bb73] hover:bg-[#ebe5d8] dark:hover:bg-[#223457] disabled:opacity-50 text-xs font-semibold cursor-pointer"
+                >
+                  {syncingCloud ? 'Sincronizando...' : 'Sincronizar datos en la nube'}
+                </button>
+              )}
+            </div>
           </form>
         </section>
       </div>
