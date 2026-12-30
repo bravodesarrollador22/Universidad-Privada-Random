@@ -7,7 +7,7 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // Global Primitives & RBAC Helpers
+    // Global Primitives & Identity Helpers
     // ------------------------------------------------------------------
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
@@ -303,7 +303,7 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // Firebase Auth Admin & Legacy Protected Collections
+    // Firebase Auth Admin & Owner-Scoped User Profiles
     // ------------------------------------------------------------------
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -351,17 +351,20 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // Cross-Device Synchronized Portal Collections
-    // (Strict schema, key allowlists, bounds, and server timestamps)
+    // Shared Institutional Portal Collections (Verified Google Auth)
+    // Explicitly shared across all authenticated users with verified email,
+    // using single-field allowlists matching client queries (no composite indexes).
     // ------------------------------------------------------------------
     match /uprMeta/{metaId} {
-      allow get: if isValidId(metaId) && metaId == 'state';
+      allow get: if isVerifiedUser() && isValidId(metaId) && metaId == 'state';
       allow list: if false;
-      allow create: if isValidId(metaId)
+      allow create: if isVerifiedUser()
+        && isValidId(metaId)
         && metaId == 'state'
         && isValidUprMeta(incoming())
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(metaId)
+      allow update: if isVerifiedUser()
+        && isValidId(metaId)
         && metaId == 'state'
         && isValidUprMeta(incoming())
         && incoming().updatedAt == request.time;
@@ -369,13 +372,15 @@ service cloud.firestore {
     }
 
     match /uprConfig/{configId} {
-      allow get: if isValidId(configId) && configId == 'main';
+      allow get: if isVerifiedUser() && isValidId(configId) && configId == 'main';
       allow list: if false;
-      allow create: if isValidId(configId)
+      allow create: if isVerifiedUser()
+        && isValidId(configId)
         && configId == 'main'
         && isValidUprConfig(incoming())
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(configId)
+      allow update: if isVerifiedUser()
+        && isValidId(configId)
         && configId == 'main'
         && isValidUprConfig(incoming())
         && incoming().updatedAt == request.time;
@@ -383,73 +388,83 @@ service cloud.firestore {
     }
 
     match /uprUsers/{userId} {
-      allow get: if isValidId(userId);
-      allow list: if existing().role in ['alumno', 'docente', 'gestor'];
-      allow create: if isValidId(userId)
+      allow get: if isVerifiedUser() && isValidId(userId);
+      allow list: if isVerifiedUser() && existing().role in ['alumno', 'docente', 'gestor'];
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
         && isValidUprUser(incoming())
         && incoming().id == userId
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(userId)
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
         && isValidUprUser(incoming())
         && incoming().id == existing().id
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(userId) && userId != 'u-gestor-01';
+      allow delete: if isVerifiedUser() && isValidId(userId) && userId != 'u-gestor-01';
     }
 
     match /uprNoticias/{noticiaId} {
-      allow get: if isValidId(noticiaId);
-      allow list: if existing().publicado == true || existing().publicado == false;
-      allow create: if isValidId(noticiaId)
+      allow get: if isVerifiedUser() && isValidId(noticiaId);
+      allow list: if isVerifiedUser() && existing().publicado in [true, false];
+      allow create: if isVerifiedUser()
+        && isValidId(noticiaId)
         && isValidUprNoticia(incoming())
         && incoming().id == noticiaId
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(noticiaId)
+      allow update: if isVerifiedUser()
+        && isValidId(noticiaId)
         && isValidUprNoticia(incoming())
         && incoming().id == existing().id
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(noticiaId);
+      allow delete: if isVerifiedUser() && isValidId(noticiaId);
     }
 
     match /uprCursos/{cursoId} {
-      allow get: if isValidId(cursoId);
-      allow list: if existing().estadoCurso in ['no_iniciado', 'en_curso', 'concluido'];
-      allow create: if isValidId(cursoId)
+      allow get: if isVerifiedUser() && isValidId(cursoId);
+      allow list: if isVerifiedUser() && existing().estadoCurso in ['no_iniciado', 'en_curso', 'concluido'];
+      allow create: if isVerifiedUser()
+        && isValidId(cursoId)
         && isValidUprCurso(incoming())
         && incoming().id == cursoId
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(cursoId)
+      allow update: if isVerifiedUser()
+        && isValidId(cursoId)
         && isValidUprCurso(incoming())
         && incoming().id == existing().id
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(cursoId);
+      allow delete: if isVerifiedUser() && isValidId(cursoId);
     }
 
     match /uprRegistros/{registroId} {
-      allow get: if isValidId(registroId);
-      allow list: if existing().estado in ['en_curso', 'aprobado', 'reprobado', 'retirado'];
-      allow create: if isValidId(registroId)
+      allow get: if isVerifiedUser() && isValidId(registroId);
+      allow list: if isVerifiedUser() && existing().estado in ['en_curso', 'aprobado', 'reprobado', 'retirado'];
+      allow create: if isVerifiedUser()
+        && isValidId(registroId)
         && isValidUprRegistro(incoming())
         && incoming().id == registroId
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(registroId)
+      allow update: if isVerifiedUser()
+        && isValidId(registroId)
         && isValidUprRegistro(incoming())
         && incoming().id == existing().id
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(registroId);
+      allow delete: if isVerifiedUser() && isValidId(registroId);
     }
 
     match /uprSolicitudes/{solicitudId} {
-      allow get: if isValidId(solicitudId);
-      allow list: if existing().estado in ['pendiente', 'aceptada', 'rechazada'];
-      allow create: if isValidId(solicitudId)
+      allow get: if isVerifiedUser() && isValidId(solicitudId);
+      allow list: if isVerifiedUser() && existing().estado in ['pendiente', 'aceptada', 'rechazada'];
+      allow create: if isVerifiedUser()
+        && isValidId(solicitudId)
         && isValidUprSolicitud(incoming())
         && incoming().id == solicitudId
         && incoming().updatedAt == request.time;
-      allow update: if isValidId(solicitudId)
+      allow update: if isVerifiedUser()
+        && isValidId(solicitudId)
         && isValidUprSolicitud(incoming())
         && incoming().id == existing().id
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(solicitudId);
+      allow delete: if isVerifiedUser() && isValidId(solicitudId);
     }
   }
 }

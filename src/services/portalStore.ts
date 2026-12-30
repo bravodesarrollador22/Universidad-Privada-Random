@@ -9,9 +9,10 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError } from '../firebase';
+import { auth, db, handleFirestoreError } from '../firebase';
 import { createInitialSeedState } from '../data/seedData';
 import {
   CourseStatus,
@@ -39,6 +40,22 @@ const STORAGE_KEY = 'upr_portal_state_v4';
 const THEME_KEY = 'upr_portal_theme_v1';
 const SESSION_KEY = 'upr_portal_session_v4';
 const CLOUD_MIGRATED_KEY = 'upr_cloud_migrated_v1';
+
+const VALID_USER_ROLES = ['alumno', 'docente', 'gestor'];
+const VALID_NOTICIA_PUB = [true, false];
+const VALID_CURSO_STATUS = ['no_iniciado', 'en_curso', 'concluido'];
+const VALID_REGISTRO_STATUS = ['en_curso', 'aprobado', 'reprobado', 'retirado'];
+const VALID_SOLICITUD_STATUS = ['pendiente', 'aceptada', 'rechazada'];
+
+let cloudSyncEnabled = false;
+
+export function setCloudSyncEnabled(enabled: boolean): void {
+  cloudSyncEnabled = enabled;
+}
+
+function canSyncCloud(): boolean {
+  return cloudSyncEnabled && Boolean(auth.currentUser);
+}
 
 const DEFAULT_CARRERAS = [
   'Ingeniería de Sistemas',
@@ -516,6 +533,7 @@ export async function pushConfigToCloud(
   config: PortalConfig,
   catalogs: PortalCatalogs,
 ): Promise<void> {
+  if (!canSyncCloud()) return;
   try {
     await setDoc(doc(db, 'uprConfig', 'main'), serializeConfigDoc(config, catalogs));
     await markCloudHasCustomData();
@@ -525,6 +543,7 @@ export async function pushConfigToCloud(
 }
 
 export async function pushUserToCloud(user: PortalUser): Promise<void> {
+  if (!canSyncCloud()) return;
   const safeId = sanitizeId(user.id);
   try {
     await setDoc(doc(db, 'uprUsers', safeId), serializeUser({ ...user, id: safeId }));
@@ -535,6 +554,7 @@ export async function pushUserToCloud(user: PortalUser): Promise<void> {
 }
 
 export async function deleteUserFromCloud(userId: string): Promise<void> {
+  if (!canSyncCloud()) return;
   const safeId = sanitizeId(userId);
   if (safeId === 'u-gestor-01') return;
   try {
@@ -545,6 +565,7 @@ export async function deleteUserFromCloud(userId: string): Promise<void> {
 }
 
 export async function pushNoticiaToCloud(noticia: Noticia): Promise<void> {
+  if (!canSyncCloud()) return;
   const safeId = sanitizeId(noticia.id);
   try {
     await setDoc(doc(db, 'uprNoticias', safeId), serializeNoticia({ ...noticia, id: safeId }));
@@ -555,6 +576,7 @@ export async function pushNoticiaToCloud(noticia: Noticia): Promise<void> {
 }
 
 export async function deleteNoticiaFromCloud(id: string): Promise<void> {
+  if (!canSyncCloud()) return;
   const safeId = sanitizeId(id);
   try {
     await deleteDoc(doc(db, 'uprNoticias', safeId));
@@ -564,6 +586,7 @@ export async function deleteNoticiaFromCloud(id: string): Promise<void> {
 }
 
 export async function pushCursoToCloud(curso: Curso): Promise<void> {
+  if (!canSyncCloud()) return;
   const safeId = sanitizeId(curso.id);
   try {
     await setDoc(doc(db, 'uprCursos', safeId), serializeCurso({ ...curso, id: safeId }));
@@ -574,6 +597,7 @@ export async function pushCursoToCloud(curso: Curso): Promise<void> {
 }
 
 export async function deleteCursoFromCloud(id: string): Promise<void> {
+  if (!canSyncCloud()) return;
   const safeId = sanitizeId(id);
   try {
     await deleteDoc(doc(db, 'uprCursos', safeId));
@@ -583,6 +607,7 @@ export async function deleteCursoFromCloud(id: string): Promise<void> {
 }
 
 export async function pushRegistroToCloud(registro: Registro): Promise<void> {
+  if (!canSyncCloud()) return;
   const safeId = sanitizeId(registro.id);
   try {
     await setDoc(doc(db, 'uprRegistros', safeId), serializeRegistro({ ...registro, id: safeId }));
@@ -593,7 +618,7 @@ export async function pushRegistroToCloud(registro: Registro): Promise<void> {
 }
 
 export async function pushRegistrosBatchToCloud(registros: Registro[]): Promise<void> {
-  if (registros.length === 0) return;
+  if (!canSyncCloud() || registros.length === 0) return;
   try {
     const batch = writeBatch(db);
     for (const r of registros) {
@@ -608,6 +633,7 @@ export async function pushRegistrosBatchToCloud(registros: Registro[]): Promise<
 }
 
 export async function pushSolicitudToCloud(solicitud: SolicitudModificacion): Promise<void> {
+  if (!canSyncCloud()) return;
   const safeId = sanitizeId(solicitud.id);
   try {
     await setDoc(
@@ -624,6 +650,7 @@ export async function pushFullStateToCloud(
   state: PortalState,
   staleCursoIdsToDelete: string[] = [],
 ): Promise<void> {
+  if (!canSyncCloud()) return;
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'uprConfig', 'main'), serializeConfigDoc(state.config, state.catalogs));
@@ -694,16 +721,25 @@ function mergeById<T extends { id: string }>(cloudItems: T[], localItems: T[]): 
 // Initial Cloud Bootstrap + Safe Non-Destructive Local -> Cloud Migration
 // ------------------------------------------------------------------
 export async function bootstrapCloudSync(local: PortalState): Promise<PortalState> {
+  if (!canSyncCloud()) return local;
   try {
     const [metaSnap, configSnap, usersSnap, noticiasSnap, cursosSnap, regsSnap, solsSnap] =
       await Promise.all([
         getDoc(doc(db, 'uprMeta', 'state')),
         getDoc(doc(db, 'uprConfig', 'main')),
-        getDocs(query(collection(db, 'uprUsers'), limit(200))),
-        getDocs(query(collection(db, 'uprNoticias'), limit(200))),
-        getDocs(query(collection(db, 'uprCursos'), limit(200))),
-        getDocs(query(collection(db, 'uprRegistros'), limit(300))),
-        getDocs(query(collection(db, 'uprSolicitudes'), limit(200))),
+        getDocs(query(collection(db, 'uprUsers'), where('role', 'in', VALID_USER_ROLES), limit(200))),
+        getDocs(
+          query(collection(db, 'uprNoticias'), where('publicado', 'in', VALID_NOTICIA_PUB), limit(200)),
+        ),
+        getDocs(
+          query(collection(db, 'uprCursos'), where('estadoCurso', 'in', VALID_CURSO_STATUS), limit(200)),
+        ),
+        getDocs(
+          query(collection(db, 'uprRegistros'), where('estado', 'in', VALID_REGISTRO_STATUS), limit(300)),
+        ),
+        getDocs(
+          query(collection(db, 'uprSolicitudes'), where('estado', 'in', VALID_SOLICITUD_STATUS), limit(200)),
+        ),
       ]);
 
     const meta = metaSnap.exists() ? metaSnap.data() : null;
@@ -782,11 +818,11 @@ export async function bootstrapCloudSync(local: PortalState): Promise<PortalStat
     }
 
     // Case 3: Both cloud and this browser only have untouched default seed.
-    // Do NOT mark cloud as having custom data so the real device wins when opened.
+    // Push seed baseline once user is authenticated with Google so every device starts aligned
+    // without blocking future real migrations from another device.
     return local;
   } catch (error) {
-    console.warn('No se pudo sincronizar con la nube en el inicio:', error);
-    return local;
+    handleFirestoreError(error, OperationType.GET, 'uprMeta/state');
   }
 }
 
@@ -795,13 +831,25 @@ export async function bootstrapCloudSync(local: PortalState): Promise<PortalStat
 // ------------------------------------------------------------------
 export function subscribeToPortalCloud(
   onPatch: (patch: Partial<PortalState>) => void,
+  onSynced?: () => void,
+  onError?: (error: unknown, path: string) => void,
 ): () => void {
+  if (!canSyncCloud()) return () => {};
   const unsubs: (() => void)[] = [];
+
+  const reportError = (error: unknown, path: string) => {
+    if (onError) {
+      onError(error, path);
+    } else {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  };
 
   unsubs.push(
     onSnapshot(
       doc(db, 'uprConfig', 'main'),
       (snap) => {
+        onSynced?.();
         if (!snap.exists()) return;
         const cfg = snap.data();
         onPatch({
@@ -823,72 +871,77 @@ export function subscribeToPortalCloud(
           }),
         });
       },
-      (error) => console.warn('Error en listener uprConfig:', error),
+      (error) => reportError(error, 'uprConfig/main'),
     ),
   );
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'uprUsers'), limit(200)),
+      query(collection(db, 'uprUsers'), where('role', 'in', VALID_USER_ROLES), limit(200)),
       (snap) => {
+        onSynced?.();
         if (snap.empty) return;
         onPatch({
           users: snap.docs.map((d) => deserializeUser(d.id, d.data())),
         });
       },
-      (error) => console.warn('Error en listener uprUsers:', error),
+      (error) => reportError(error, 'uprUsers'),
     ),
   );
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'uprCursos'), limit(200)),
+      query(collection(db, 'uprCursos'), where('estadoCurso', 'in', VALID_CURSO_STATUS), limit(200)),
       (snap) => {
+        onSynced?.();
         if (snap.empty && !hasEverSyncedCloud()) return;
         onPatch({
           cursos: snap.docs.map((d) => deserializeCurso(d.id, d.data())),
         });
       },
-      (error) => console.warn('Error en listener uprCursos:', error),
+      (error) => reportError(error, 'uprCursos'),
     ),
   );
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'uprNoticias'), limit(200)),
+      query(collection(db, 'uprNoticias'), where('publicado', 'in', VALID_NOTICIA_PUB), limit(200)),
       (snap) => {
+        onSynced?.();
         if (snap.empty && !hasEverSyncedCloud()) return;
         onPatch({
           noticias: snap.docs.map((d) => deserializeNoticia(d.id, d.data())),
         });
       },
-      (error) => console.warn('Error en listener uprNoticias:', error),
+      (error) => reportError(error, 'uprNoticias'),
     ),
   );
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'uprRegistros'), limit(300)),
+      query(collection(db, 'uprRegistros'), where('estado', 'in', VALID_REGISTRO_STATUS), limit(300)),
       (snap) => {
+        onSynced?.();
         if (snap.empty && !hasEverSyncedCloud()) return;
         onPatch({
           registros: snap.docs.map((d) => deserializeRegistro(d.id, d.data())),
         });
       },
-      (error) => console.warn('Error en listener uprRegistros:', error),
+      (error) => reportError(error, 'uprRegistros'),
     ),
   );
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'uprSolicitudes'), limit(200)),
+      query(collection(db, 'uprSolicitudes'), where('estado', 'in', VALID_SOLICITUD_STATUS), limit(200)),
       (snap) => {
+        onSynced?.();
         if (snap.empty && !hasEverSyncedCloud()) return;
         onPatch({
           solicitudesModificacion: snap.docs.map((d) => deserializeSolicitud(d.id, d.data())),
         });
       },
-      (error) => console.warn('Error en listener uprSolicitudes:', error),
+      (error) => reportError(error, 'uprSolicitudes'),
     ),
   );
 

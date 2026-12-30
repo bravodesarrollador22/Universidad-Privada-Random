@@ -1,6 +1,8 @@
 import { FormEvent, useState } from 'react';
 import {
+  ArrowLeft,
   BookOpen,
+  CheckCircle2,
   Eye,
   EyeOff,
   GraduationCap,
@@ -10,12 +12,21 @@ import {
   Sun,
   User,
 } from 'lucide-react';
-import { UPR_LOGO_PATH, UserRole } from '../types';
+import { UnauthorizedDomainNotice } from './UnauthorizedDomainNotice';
+import { PortalUser, UPR_LOGO_PATH, UserRole } from '../types';
 
 interface LoginViewProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onLogin: (role: UserRole, usuario: string, password: string) => Promise<string | null>;
+  onVerifyCredentials: (
+    role: UserRole,
+    usuario: string,
+    password: string,
+  ) => Promise<{ error: string | null; user?: PortalUser; needsGoogle?: boolean }>;
+  onCompleteGoogleStep: (verifiedUser: PortalUser) => Promise<string | null>;
+  googleLoading: boolean;
+  unauthorizedDomain: boolean;
+  onDismissUnauthorizedDomain: () => void;
 }
 
 const ROLE_OPTIONS: {
@@ -44,7 +55,44 @@ const ROLE_OPTIONS: {
   },
 ];
 
-export function LoginView({ theme, onToggleTheme, onLogin }: LoginViewProps) {
+function getRoleLabel(role: UserRole): string {
+  if (role === UserRole.ALUMNO) return 'Alumno';
+  if (role === UserRole.DOCENTE) return 'Docente';
+  return 'Gestor';
+}
+
+function GoogleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+      />
+    </svg>
+  );
+}
+
+export function LoginView({
+  theme,
+  onToggleTheme,
+  onVerifyCredentials,
+  onCompleteGoogleStep,
+  googleLoading,
+  unauthorizedDomain,
+  onDismissUnauthorizedDomain,
+}: LoginViewProps) {
   const [selectedRole, setSelectedRole] = useState<UserRole>(UserRole.ALUMNO);
   const [usuario, setUsuario] = useState('');
   const [password, setPassword] = useState('');
@@ -52,6 +100,7 @@ export function LoginView({ theme, onToggleTheme, onLogin }: LoginViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [logoError, setLogoError] = useState(false);
+  const [pendingUser, setPendingUser] = useState<PortalUser | null>(null);
 
   const activeRoleMeta = ROLE_OPTIONS.find((item) => item.role === selectedRole) || ROLE_OPTIONS[0];
 
@@ -64,13 +113,30 @@ export function LoginView({ theme, onToggleTheme, onLogin }: LoginViewProps) {
     }
     setLoading(true);
     try {
-      const errMsg = await onLogin(selectedRole, usuario.trim(), password);
-      if (errMsg) {
-        setError(errMsg);
+      const result = await onVerifyCredentials(selectedRole, usuario.trim(), password);
+      if (result.error) {
+        setError(result.error);
+      } else if (result.needsGoogle && result.user) {
+        setPendingUser(result.user);
       }
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleGoogleStep = async () => {
+    if (!pendingUser) return;
+    setError(null);
+    const errMsg = await onCompleteGoogleStep(pendingUser);
+    if (errMsg) {
+      setError(errMsg);
+    }
+  };
+
+  const handleBackToCredentials = () => {
+    setPendingUser(null);
+    setError(null);
+    onDismissUnauthorizedDomain();
   };
 
   return (
@@ -137,121 +203,175 @@ export function LoginView({ theme, onToggleTheme, onLogin }: LoginViewProps) {
               </p>
             </div>
 
-            {/* 3-Role selector */}
-            <div
-              role="tablist"
-              aria-label="Tipo de acceso al portal"
-              className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#f1ece1] dark:bg-[#0c1322] border border-[#c9a24a]/25 mb-3"
-            >
-              {ROLE_OPTIONS.map((option) => {
-                const Icon = option.icon;
-                const isActive = selectedRole === option.role;
-                return (
+            {!pendingUser ? (
+              <>
+                {/* STEP 1: Role selector + Username & Password ONLY */}
+                <div
+                  role="tablist"
+                  aria-label="Tipo de acceso al portal"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#f1ece1] dark:bg-[#0c1322] border border-[#c9a24a]/25 mb-3"
+                >
+                  {ROLE_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const isActive = selectedRole === option.role;
+                    return (
+                      <button
+                        key={option.role}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => {
+                          setSelectedRole(option.role);
+                          setError(null);
+                        }}
+                        className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                          isActive
+                            ? option.role === UserRole.GESTOR
+                              ? 'bg-[#4c1d4c] text-[#f6f3ec] shadow-sm'
+                              : 'bg-[#162642] text-[#f6f3ec] shadow-sm'
+                            : 'text-[#162642]/75 dark:text-[#d8d3c8] hover:bg-white/60 dark:hover:bg-[#1a2844]'
+                        }`}
+                      >
+                        <Icon
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isActive ? 'text-[#d9bb73]' : 'opacity-80'
+                          }`}
+                        />
+                        <span>{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="text-xs text-slate-600 dark:text-slate-300/80 text-center mb-5 min-h-[2rem]">
+                  {activeRoleMeta.description}
+                </p>
+
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="login-usuario"
+                      className="block text-xs font-semibold text-[#162642] dark:text-[#ebe5d8] mb-1.5"
+                    >
+                      Usuario o código institucional
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-[#4c1d4c]/60 dark:text-[#c9a24a]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="login-usuario"
+                        type="text"
+                        autoComplete="username"
+                        value={usuario}
+                        onChange={(e) => setUsuario(e.target.value)}
+                        placeholder="Ingresa tu usuario"
+                        className="w-full h-11 pl-10 pr-3 rounded-lg border border-slate-300 dark:border-[#243554] bg-[#fdfcfa] dark:bg-[#0c1322] text-sm text-[#162642] dark:text-[#f6f3ec] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#c9a24a]/50 focus:border-[#162642] dark:focus:border-[#c9a24a]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="login-password"
+                      className="block text-xs font-semibold text-[#162642] dark:text-[#ebe5d8] mb-1.5"
+                    >
+                      Contraseña
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-[#4c1d4c]/60 dark:text-[#c9a24a]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="login-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Ingresa tu contraseña"
+                        className="w-full h-11 pl-10 pr-10 rounded-lg border border-slate-300 dark:border-[#243554] bg-[#fdfcfa] dark:bg-[#0c1322] text-sm text-[#162642] dark:text-[#f6f3ec] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#c9a24a]/50 focus:border-[#162642] dark:focus:border-[#c9a24a]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                        className="w-9 h-9 flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#162642] dark:hover:text-[#d9bb73] cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {error && (
+                    <div
+                      role="alert"
+                      className="text-xs text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg px-3 py-2.5"
+                    >
+                      {error}
+                    </div>
+                  )}
+
                   <button
-                    key={option.role}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => {
-                      setSelectedRole(option.role);
-                      setError(null);
-                    }}
-                    className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                      isActive
-                        ? option.role === UserRole.GESTOR
-                          ? 'bg-[#4c1d4c] text-[#f6f3ec] shadow-sm'
-                          : 'bg-[#162642] text-[#f6f3ec] shadow-sm'
-                        : 'text-[#162642]/75 dark:text-[#d8d3c8] hover:bg-white/60 dark:hover:bg-[#1a2844]'
+                    type="submit"
+                    disabled={loading}
+                    className={`w-full h-11 rounded-lg text-white text-sm font-semibold transition-colors shadow-sm disabled:opacity-60 cursor-pointer ${
+                      selectedRole === UserRole.GESTOR
+                        ? 'bg-[#4c1d4c] hover:bg-[#3a153a] border border-[#c9a24a]/40'
+                        : 'bg-[#162642] hover:bg-[#0f1b30] border border-[#c9a24a]/40'
                     }`}
                   >
-                    <Icon
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        isActive ? 'text-[#d9bb73]' : 'opacity-80'
-                      }`}
-                    />
-                    <span>{option.label}</span>
+                    {loading ? 'Verificando...' : `Continuar como ${activeRoleMeta.label}`}
                   </button>
-                );
-              })}
-            </div>
-
-            <p className="text-xs text-slate-600 dark:text-slate-300/80 text-center mb-5 min-h-[2rem]">
-              {activeRoleMeta.description}
-            </p>
-
-            {/* Username & Password Login Form */}
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="login-usuario"
-                  className="block text-xs font-semibold text-[#162642] dark:text-[#ebe5d8] mb-1.5"
-                >
-                  Usuario o código institucional
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-[#4c1d4c]/60 dark:text-[#c9a24a]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="login-usuario"
-                    type="text"
-                    autoComplete="username"
-                    value={usuario}
-                    onChange={(e) => setUsuario(e.target.value)}
-                    placeholder="Ingresa tu usuario"
-                    className="w-full h-11 pl-10 pr-3 rounded-lg border border-slate-300 dark:border-[#243554] bg-[#fdfcfa] dark:bg-[#0c1322] text-sm text-[#162642] dark:text-[#f6f3ec] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#c9a24a]/50 focus:border-[#162642] dark:focus:border-[#c9a24a]"
-                  />
+                </form>
+              </>
+            ) : (
+              /* STEP 2: Connect Google account for automatic cloud sync BEFORE entering the portal */
+              <div className="space-y-4">
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/35 px-4 py-3 flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0 text-xs">
+                    <p className="font-semibold text-emerald-900 dark:text-emerald-200 truncate">
+                      {pendingUser.nombre} · {getRoleLabel(pendingUser.role)}
+                    </p>
+                    <p className="text-emerald-800/85 dark:text-emerald-300/85 mt-0.5">
+                      Usuario verificado. Ahora conecta tu cuenta de Google para sincronizar tus
+                      datos en la nube e ingresar al portal.
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <label
-                  htmlFor="login-password"
-                  className="block text-xs font-semibold text-[#162642] dark:text-[#ebe5d8] mb-1.5"
-                >
-                  Contraseña
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#4c1d4c]/60 dark:text-[#c9a24a]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="login-password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Ingresa tu contraseña"
-                    className="w-full h-11 pl-10 pr-10 rounded-lg border border-slate-300 dark:border-[#243554] bg-[#fdfcfa] dark:bg-[#0c1322] text-sm text-[#162642] dark:text-[#f6f3ec] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#c9a24a]/50 focus:border-[#162642] dark:focus:border-[#c9a24a]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                    className="w-9 h-9 flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#162642] dark:hover:text-[#d9bb73] cursor-pointer"
+                {unauthorizedDomain && (
+                  <UnauthorizedDomainNotice onDismiss={onDismissUnauthorizedDomain} />
+                )}
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="text-xs text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg px-3 py-2.5"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
+                    {error}
+                  </div>
+                )}
 
-              {error && (
-                <div
-                  role="alert"
-                  className="text-xs text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-lg px-3 py-2.5"
+                <button
+                  type="button"
+                  onClick={handleGoogleStep}
+                  disabled={googleLoading}
+                  className="w-full h-11 rounded-lg bg-white dark:bg-[#0c1322] hover:bg-[#f6f3ec] dark:hover:bg-[#1a2844] border border-slate-300 dark:border-[#2a3c5e] text-[#162642] dark:text-[#f6f3ec] text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors shadow-xs disabled:opacity-60 cursor-pointer"
                 >
-                  {error}
-                </div>
-              )}
+                  <GoogleIcon />
+                  <span>
+                    {googleLoading ? 'Sincronizando con Google...' : 'Continuar con Google'}
+                  </span>
+                </button>
 
-              <button
-                type="submit"
-                disabled={loading}
-                className={`w-full h-11 rounded-lg text-white text-sm font-semibold transition-colors shadow-sm disabled:opacity-60 cursor-pointer ${
-                  selectedRole === UserRole.GESTOR
-                    ? 'bg-[#4c1d4c] hover:bg-[#3a153a] border border-[#c9a24a]/40'
-                    : 'bg-[#162642] hover:bg-[#0f1b30] border border-[#c9a24a]/40'
-                }`}
-              >
-                {loading ? 'Ingresando...' : `Iniciar sesión como ${activeRoleMeta.label}`}
-              </button>
-            </form>
+                <button
+                  type="button"
+                  onClick={handleBackToCredentials}
+                  disabled={googleLoading}
+                  className="w-full py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-[#162642] dark:hover:text-[#d9bb73] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Cambiar de usuario</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </main>

@@ -2,6 +2,7 @@ import { ReactNode, useState } from 'react';
 import {
   BookOpen,
   CalendarDays,
+  CheckCircle2,
   ClipboardCheck,
   ClipboardList,
   FileText,
@@ -12,6 +13,7 @@ import {
   Moon,
   Newspaper,
   Pencil,
+  RefreshCw,
   Sun,
   Users,
   X,
@@ -55,6 +57,8 @@ interface PortalLayoutProps {
   onLogout: () => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  cloudSyncEmail: string | null;
+  cloudSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   children: ReactNode;
 }
 
@@ -73,6 +77,8 @@ export function PortalLayout({
   onLogout,
   theme,
   onToggleTheme,
+  cloudSyncEmail,
+  cloudSyncStatus,
   children,
 }: PortalLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -226,14 +232,39 @@ export function PortalLayout({
             {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => handleSelect('inicio')}
-            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#162642] dark:text-[#f4f1ea] hover:text-[#4c1d4c] dark:hover:text-[#d9bb73] transition-colors whitespace-nowrap shrink-0 mr-4 sm:mr-10 cursor-pointer"
-          >
-            <Home className="w-3.5 h-3.5" />
-            <span>Home</span>
-          </button>
+          <div className="flex items-center gap-3 min-w-0 mr-2 sm:mr-6">
+            {cloudSyncEmail && (cloudSyncStatus === 'synced' || cloudSyncStatus === 'syncing') && (
+              <div
+                className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-700 dark:text-emerald-400 min-w-0"
+                title={
+                  cloudSyncStatus === 'synced'
+                    ? `Sincronizado con ${cloudSyncEmail}`
+                    : `Sincronizando con ${cloudSyncEmail}`
+                }
+              >
+                {cloudSyncStatus === 'syncing' ? (
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="shrink-0">
+                  {cloudSyncStatus === 'syncing' ? 'Sincronizando' : 'Sincronizado'}
+                </span>
+                <span className="hidden sm:inline text-slate-500 dark:text-slate-400 font-normal truncate max-w-[200px]">
+                  · {cloudSyncEmail}
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleSelect('inicio')}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#162642] dark:text-[#f4f1ea] hover:text-[#4c1d4c] dark:hover:text-[#d9bb73] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5" />
+              <span>Home</span>
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 px-5 sm:px-10 pb-12 pt-4">{children}</main>

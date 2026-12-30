@@ -6,8 +6,18 @@ import { GestorViews } from './components/GestorViews';
 import { LoginView } from './components/LoginView';
 import { PortalLayout } from './components/PortalLayout';
 import { ProfileModal } from './components/ProfileModal';
+import { onAuthStateChanged } from 'firebase/auth';
 import { hashPassword } from './data/seedData';
-import { testConnection } from './firebase';
+import {
+  auth,
+  isPopupClosedError,
+  isUnauthorizedDomainError,
+  ResolvedGoogleUser,
+  resolveFirebaseUserInfo,
+  signInWithGooglePopup,
+  signOutFirebase,
+  testConnection,
+} from './firebase';
 import {
   bootstrapCloudSync,
   deleteCursoFromCloud,
@@ -18,7 +28,6 @@ import {
   loadPortalState,
   pushConfigToCloud,
   pushCursoToCloud,
-  pushFullStateToCloud,
   pushNoticiaToCloud,
   pushRegistrosBatchToCloud,
   pushRegistroToCloud,
@@ -27,6 +36,7 @@ import {
   savePortalState,
   saveSessionUserId,
   saveTheme,
+  setCloudSyncEnabled,
   subscribeToPortalCloud,
 } from './services/portalStore';
 import {
@@ -58,11 +68,31 @@ function PortalApp() {
   const [activeTab, setActiveTab] = useState<PortalTab>('inicio');
   const [selectedRegistroId, setSelectedRegistroId] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [googleUser, setGoogleUser] = useState<ResolvedGoogleUser | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>(
+    'idle',
+  );
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState(false);
+
   const stateRef = useRef<PortalState | null>(null);
+  const currentUserRef = useRef<PortalUser | null>(null);
+  const googleUserRef = useRef<ResolvedGoogleUser | null>(null);
+  const cloudUnsubRef = useRef<(() => void) | null>(null);
+  const activeSyncUidRef = useRef<string | null>(null);
+  const syncInFlightRef = useRef<Promise<PortalState | null> | null>(null);
 
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  useEffect(() => {
+    googleUserRef.current = googleUser;
+  }, [googleUser]);
 
   // Sync Tailwind v4 `.dark` class on <html>
   useEffect(() => {
@@ -75,51 +105,145 @@ function PortalApp() {
     saveTheme(theme);
   }, [theme]);
 
-  // Boot portal state, safely migrate/merge with Cloud Firestore, then attach live listeners
+  const detachCloudListeners = () => {
+    if (cloudUnsubRef.current) {
+      cloudUnsubRef.current();
+      cloudUnsubRef.current = null;
+    }
+    activeSyncUidRef.current = null;
+  };
+
+  const activateCloudSync = async (
+    resolved: ResolvedGoogleUser,
+    baseState: PortalState,
+  ): Promise<PortalState | null> => {
+    if (activeSyncUidRef.current === resolved.uid && syncInFlightRef.current) {
+      return syncInFlightRef.current;
+    }
+    if (activeSyncUidRef.current === resolved.uid && cloudUnsubRef.current) {
+      return stateRef.current || baseState;
+    }
+
+    detachCloudListeners();
+    activeSyncUidRef.current = resolved.uid;
+    googleUserRef.current = resolved;
+    setGoogleUser(resolved);
+    setCloudSyncEnabled(true);
+    setCloudSyncStatus('syncing');
+
+    const run = (async (): Promise<PortalState | null> => {
+      try {
+        await testConnection();
+        const synced = await bootstrapCloudSync(baseState);
+        if (activeSyncUidRef.current !== resolved.uid) return null;
+
+        stateRef.current = synced;
+        setState(synced);
+        savePortalState(synced);
+
+        cloudUnsubRef.current = subscribeToPortalCloud(
+          (patch) => {
+            setState((prev) => {
+              if (!prev) return prev;
+              const next: PortalState = { ...prev, ...patch };
+              stateRef.current = next;
+              savePortalState(next);
+              return next;
+            });
+            if (patch.users) {
+              setCurrentUser((prevUser) => {
+                if (!prevUser) return prevUser;
+                return patch.users?.find((u) => u.id === prevUser.id) || prevUser;
+              });
+            }
+          },
+          () => {
+            if (activeSyncUidRef.current === resolved.uid) {
+              setCloudSyncStatus('synced');
+            }
+          },
+          (error, path) => {
+            console.warn(`Sincronización interrumpida en ${path}:`, error);
+            if (activeSyncUidRef.current === resolved.uid) {
+              setCloudSyncStatus('error');
+            }
+          },
+        );
+
+        if (activeSyncUidRef.current === resolved.uid) {
+          setCloudSyncStatus('synced');
+        }
+        return synced;
+      } catch (error) {
+        console.warn('No se pudo completar la sincronización inicial:', error);
+        if (activeSyncUidRef.current === resolved.uid) {
+          setCloudSyncStatus('error');
+        }
+        return null;
+      } finally {
+        syncInFlightRef.current = null;
+      }
+    })();
+
+    syncInFlightRef.current = run;
+    return run;
+  };
+
+  // Boot local portal state immediately; only restore portal session when BOTH saved user + verified Google exist
   useEffect(() => {
     let active = true;
-    let unsubscribe: (() => void) | null = null;
+    let authUnsub: (() => void) | null = null;
 
     (async () => {
       const local = await loadPortalState();
       if (!active) return;
 
-      await testConnection();
-      const synced = await bootstrapCloudSync(local);
-      if (!active) return;
+      stateRef.current = local;
+      setState(local);
 
-      stateRef.current = synced;
-      setState(synced);
-
-      const savedId = getSavedSessionUserId();
-      if (savedId) {
-        const found = synced.users.find((u) => u.id === savedId);
-        if (found) {
-          setCurrentUser(found);
-        }
-      }
-
-      unsubscribe = subscribeToPortalCloud((patch) => {
+      authUnsub = onAuthStateChanged(auth, async (fbUser) => {
         if (!active) return;
-        setState((prev) => {
-          if (!prev) return prev;
-          const next: PortalState = { ...prev, ...patch };
-          stateRef.current = next;
-          savePortalState(next);
-          return next;
-        });
-        if (patch.users) {
-          setCurrentUser((prevUser) => {
-            if (!prevUser) return prevUser;
-            return patch.users?.find((u) => u.id === prevUser.id) || prevUser;
-          });
+        if (!fbUser) {
+          detachCloudListeners();
+          setCloudSyncEnabled(false);
+          googleUserRef.current = null;
+          setGoogleUser(null);
+          setCloudSyncStatus('idle');
+          return;
+        }
+
+        const resolved = await resolveFirebaseUserInfo(fbUser);
+        if (!active) return;
+
+        if (!resolved.emailVerified) {
+          detachCloudListeners();
+          setCloudSyncEnabled(false);
+          googleUserRef.current = null;
+          setGoogleUser(null);
+          setCloudSyncStatus('idle');
+          return;
+        }
+
+        const synced = await activateCloudSync(resolved, stateRef.current || local);
+        if (!active || !synced) return;
+
+        // Restore session only if the user already completed username/password login earlier
+        if (!currentUserRef.current) {
+          const savedId = getSavedSessionUserId();
+          if (savedId) {
+            const matched = synced.users.find((u) => u.id === savedId);
+            if (matched) {
+              setCurrentUser(matched);
+            }
+          }
         }
       });
     })();
 
     return () => {
       active = false;
-      if (unsubscribe) unsubscribe();
+      detachCloudListeners();
+      if (authUnsub) authUnsub();
     };
   }, []);
 
@@ -137,15 +261,18 @@ function PortalApp() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  const handleLogin = async (
+  const handleVerifyCredentials = async (
     role: UserRole,
     usuarioInput: string,
     password: string,
-  ): Promise<string | null> => {
-    if (!state) return 'El portal aún está cargando. Intenta en un segundo.';
+  ): Promise<{ error: string | null; user?: PortalUser; needsGoogle?: boolean }> => {
+    const currentState = stateRef.current || state;
+    if (!currentState) {
+      return { error: 'El portal aún está cargando. Intenta en un segundo.' };
+    }
     const normalized = usuarioInput.trim().toLowerCase();
 
-    const matched = state.users.find(
+    const matched = currentState.users.find(
       (u) =>
         u.usuario.toLowerCase() === normalized ||
         u.codigo.toLowerCase() === normalized ||
@@ -153,7 +280,7 @@ function PortalApp() {
     );
 
     if (!matched) {
-      return 'Usuario o contraseña incorrectos. Verifica tus credenciales.';
+      return { error: 'Usuario o contraseña incorrectos. Verifica tus credenciales.' };
     }
 
     if (matched.role !== role) {
@@ -163,29 +290,76 @@ function PortalApp() {
           : matched.role === UserRole.DOCENTE
             ? 'Docentes'
             : 'Gestor';
-      return `Esta cuenta pertenece al portal de ${label}. Selecciona la pestaña correcta arriba.`;
+      return {
+        error: `Esta cuenta pertenece al portal de ${label}. Selecciona la pestaña correcta arriba.`,
+      };
     }
 
     if (matched.passwordHash) {
       const attemptHash = await hashPassword(password, matched.id);
       if (attemptHash !== matched.passwordHash) {
-        return 'Contraseña incorrecta. Intenta nuevamente.';
+        return { error: 'Contraseña incorrecta. Intenta nuevamente.' };
       }
     }
 
-    setCurrentUser(matched);
-    saveSessionUserId(matched.id);
-    setActiveTab('inicio');
-    setSelectedRegistroId(null);
-    return null;
+    // If a verified Google account is already connected in this browser, enter immediately
+    if (googleUserRef.current?.emailVerified) {
+      setCurrentUser(matched);
+      saveSessionUserId(matched.id);
+      setActiveTab('inicio');
+      setSelectedRegistroId(null);
+      return { error: null, user: matched, needsGoogle: false };
+    }
+
+    // Otherwise stay on the login screen and ask for Google (Step 2) before entering
+    return { error: null, user: matched, needsGoogle: true };
   };
 
-  const handleLogout = () => {
+  const handleCompleteGoogleStep = async (verifiedUser: PortalUser): Promise<string | null> => {
+    setUnauthorizedDomain(false);
+    setGoogleLoading(true);
+    try {
+      const resolved = await signInWithGooglePopup();
+      if (!resolved.emailVerified) {
+        return 'Tu cuenta de Google debe tener el correo verificado para sincronizar.';
+      }
+
+      const synced = await activateCloudSync(resolved, stateRef.current || state!);
+      const refreshedUser =
+        synced?.users.find((u) => u.id === verifiedUser.id) || verifiedUser;
+
+      setCurrentUser(refreshedUser);
+      saveSessionUserId(refreshedUser.id);
+      setActiveTab('inicio');
+      setSelectedRegistroId(null);
+      return null;
+    } catch (error) {
+      if (isUnauthorizedDomainError(error)) {
+        setUnauthorizedDomain(true);
+        return null;
+      }
+      if (isPopupClosedError(error)) {
+        return null;
+      }
+      return 'No se pudo conectar con Google. Intenta nuevamente.';
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
     saveSessionUserId(null);
     setCurrentUser(null);
     setActiveTab('inicio');
     setSelectedRegistroId(null);
     setProfileOpen(false);
+    setUnauthorizedDomain(false);
+    detachCloudListeners();
+    setCloudSyncEnabled(false);
+    googleUserRef.current = null;
+    setGoogleUser(null);
+    setCloudSyncStatus('idle');
+    await signOutFirebase();
   };
 
   const handleSaveProfile = (
@@ -579,11 +753,6 @@ function PortalApp() {
     void deleteUserFromCloud(id);
   };
 
-  const handleManualCloudSync = async () => {
-    if (!stateRef.current) return;
-    await pushFullStateToCloud(stateRef.current);
-  };
-
   if (!state) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#f6f3ec] dark:bg-[#0c1322] text-[#162642] dark:text-[#d8d3c8] text-sm">
@@ -597,7 +766,11 @@ function PortalApp() {
       <LoginView
         theme={theme}
         onToggleTheme={handleToggleTheme}
-        onLogin={handleLogin}
+        onVerifyCredentials={handleVerifyCredentials}
+        onCompleteGoogleStep={handleCompleteGoogleStep}
+        googleLoading={googleLoading}
+        unauthorizedDomain={unauthorizedDomain}
+        onDismissUnauthorizedDomain={() => setUnauthorizedDomain(false)}
       />
     );
   }
@@ -612,6 +785,8 @@ function PortalApp() {
         onLogout={handleLogout}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        cloudSyncEmail={googleUser?.email || null}
+        cloudSyncStatus={cloudSyncStatus}
       >
         {currentUser.role === UserRole.ALUMNO && (
           <AlumnoViews
@@ -652,7 +827,6 @@ function PortalApp() {
             onUpdateUser={handleUpdateUser}
             onDeleteUser={handleDeleteUser}
             onResolveSolicitud={handleResolveSolicitud}
-            onManualCloudSync={handleManualCloudSync}
           />
         )}
       </PortalLayout>

@@ -1,5 +1,12 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  getAdditionalUserInfo,
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  User as FirebaseUser,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { OperationType } from './types';
@@ -7,10 +14,101 @@ import { OperationType } from './types';
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'sec.jhon26@gmail.com';
+
+export interface ResolvedGoogleUser {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  displayName: string;
+  photoURL: string;
+}
+
+export async function resolveFirebaseUserInfo(
+  user: FirebaseUser,
+  extraProfileEmail?: string,
+): Promise<ResolvedGoogleUser> {
+  let email = (user.email || '').trim();
+  let emailVerified = Boolean(user.emailVerified);
+
+  if (!email) {
+    const providerEmail = user.providerData?.find((p) => p?.email?.trim())?.email;
+    if (providerEmail) email = providerEmail.trim();
+  }
+
+  if (!email && extraProfileEmail?.trim()) {
+    email = extraProfileEmail.trim();
+  }
+
+  if (!email || !emailVerified) {
+    try {
+      const tokenResult = await user.getIdTokenResult();
+      if (!email && typeof tokenResult.claims.email === 'string') {
+        email = tokenResult.claims.email.trim();
+      }
+      if (tokenResult.claims.email_verified === true) {
+        emailVerified = true;
+      }
+    } catch {
+      // Keep best available identity values
+    }
+  }
+
+  const displayName =
+    user.displayName?.trim() ||
+    user.providerData?.find((p) => p?.displayName?.trim())?.displayName?.trim() ||
+    (email ? email.split('@')[0] : 'Usuario Google');
+
+  return {
+    uid: user.uid,
+    email,
+    emailVerified,
+    displayName,
+    photoURL: user.photoURL || '',
+  };
+}
+
+export async function signInWithGooglePopup(): Promise<ResolvedGoogleUser> {
+  const result = await signInWithPopup(auth, googleProvider);
+  const additional = getAdditionalUserInfo(result);
+  const profileEmail =
+    additional?.profile && typeof additional.profile.email === 'string'
+      ? additional.profile.email
+      : undefined;
+  return resolveFirebaseUserInfo(result.user, profileEmail);
+}
+
+export async function signOutFirebase(): Promise<void> {
+  try {
+    await signOut(auth);
+  } catch {
+    // Ignore sign-out errors if session already cleared
+  }
+}
+
+export function getFirebaseErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    return String((error as { code?: unknown }).code || '');
+  }
+  return '';
+}
+
+export function isUnauthorizedDomainError(error: unknown): boolean {
+  return getFirebaseErrorCode(error) === 'auth/unauthorized-domain';
+}
+
+export function isPopupClosedError(error: unknown): boolean {
+  const code = getFirebaseErrorCode(error);
+  return code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request';
+}
 
 export interface FirestoreErrorInfo {
   error: string;
