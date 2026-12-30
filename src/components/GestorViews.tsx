@@ -1,7 +1,29 @@
-import { FormEvent, useState } from 'react';
-import { ArrowLeft, Check, Eye, EyeOff, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ChangeEvent, FormEvent, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Download,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  Pencil,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { EditableSelect } from './EditableSelect';
 import { MateriaCodeSelect } from './MateriaCodeSelect';
+import {
+  exportCursosSpreadsheet,
+  exportTemplateSpreadsheet,
+  ParsedCourseRow,
+  parseCoursesSpreadsheet,
+  SpreadsheetParseResult,
+  UNASSIGNED_LABEL,
+} from '../utils/courseSpreadsheet';
 import {
   ACADEMIC_YEARS,
   CourseStatus,
@@ -32,6 +54,11 @@ interface GestorViewsProps {
   onDeleteNoticia: (id: string) => void;
   onSaveCurso: (curso: Curso, isNew: boolean) => void;
   onDeleteCurso: (id: string) => void;
+  onImportCourses: (options: {
+    rows: ParsedCourseRow[];
+    createCourses: boolean;
+    defaultCarrera: string;
+  }) => { materiasAdded: number; cursosCreated: number; cursosUpdated: number };
   onCreateUser: (
     user: Omit<PortalUser, 'id' | 'passwordHash'>,
     plainPassword: string,
@@ -69,6 +96,7 @@ export function GestorViews({
   onDeleteNoticia,
   onSaveCurso,
   onDeleteCurso,
+  onImportCourses,
   onCreateUser,
   onUpdateUser,
   onDeleteUser,
@@ -104,6 +132,15 @@ export function GestorViews({
   // Curso edit modal
   const [editingCurso, setEditingCurso] = useState<Curso | null>(null);
 
+  // Spreadsheet import/export state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importResult, setImportResult] = useState<SpreadsheetParseResult | null>(null);
+  const [importFileName, setImportFileName] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importParsing, setImportParsing] = useState(false);
+  const [importCreateCourses, setImportCreateCourses] = useState(true);
+  const [importDefaultCarrera, setImportDefaultCarrera] = useState('');
+
   // Usuarios create form (NO Año field)
   const [uNombre, setUNombre] = useState('');
   const [uUsuario, setUUsuario] = useState('');
@@ -131,6 +168,29 @@ export function GestorViews({
     carrera: string;
   } | null>(null);
   const [selectedYear, setSelectedYear] = useState<string>(ACADEMIC_YEARS[0]);
+
+  // Filter panels & values for Cursos, Usuarios, and Registros
+  const [showCursosFilter, setShowCursosFilter] = useState(false);
+  const [cursoFilterSearch, setCursoFilterSearch] = useState('');
+  const [cursoFilterCarrera, setCursoFilterCarrera] = useState('todas');
+  const [cursoFilterAnio, setCursoFilterAnio] = useState('todos');
+  const [cursoFilterMes, setCursoFilterMes] = useState('todos');
+  const [cursoFilterDocente, setCursoFilterDocente] = useState('todos');
+  const [cursoFilterEstado, setCursoFilterEstado] = useState('todos');
+  const [cursoFilterVisibilidad, setCursoFilterVisibilidad] = useState('todos');
+
+  const [showUsuariosFilter, setShowUsuariosFilter] = useState(false);
+  const [usuarioFilterSearch, setUsuarioFilterSearch] = useState('');
+  const [usuarioFilterRol, setUsuarioFilterRol] = useState('todos');
+  const [usuarioFilterCarrera, setUsuarioFilterCarrera] = useState('todas');
+
+  const [showRegistrosFilter, setShowRegistrosFilter] = useState(false);
+  const [registroFilterSearch, setRegistroFilterSearch] = useState('');
+  const [registroFilterCarrera, setRegistroFilterCarrera] = useState('todas');
+  const [showAlumnoRegFilter, setShowAlumnoRegFilter] = useState(false);
+  const [alumnoRegFilterSearch, setAlumnoRegFilterSearch] = useState('');
+  const [alumnoRegFilterMes, setAlumnoRegFilterMes] = useState('todos');
+  const [alumnoRegFilterEstado, setAlumnoRegFilterEstado] = useState('todos');
 
   // Solicitudes response drafts
   const [respuestas, setRespuestas] = useState<Record<string, string>>({});
@@ -524,6 +584,62 @@ export function GestorViews({
       );
     };
 
+    const handleSpreadsheetSelected = async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      setImportError(null);
+      setImportParsing(true);
+      try {
+        const parsed = await parseCoursesSpreadsheet(file);
+        if (parsed.rows.length === 0) {
+          setImportError(
+            'No se encontraron filas válidas con "Código" y "Nombre de materia". Verifica el archivo e intenta de nuevo.',
+          );
+          setImportResult(null);
+        } else {
+          setImportFileName(file.name);
+          setImportDefaultCarrera('');
+          setImportCreateCourses(true);
+          setImportResult(parsed);
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'No se pudo leer la hoja de cálculo. Usa formato .xlsx, .xls o .csv.';
+        setImportError(message);
+        setImportResult(null);
+      } finally {
+        setImportParsing(false);
+      }
+    };
+
+    const handleConfirmImport = () => {
+      if (!importResult) return;
+      const summary = onImportCourses({
+        rows: importResult.rows,
+        createCourses: importCreateCourses,
+        defaultCarrera: importDefaultCarrera,
+      });
+      setImportResult(null);
+      setImportFileName('');
+      setImportError(null);
+      if (importCreateCourses) {
+        flash(
+          `Importación completa: ${summary.materiasAdded} códigos nuevos, ${summary.cursosCreated} cursos creados, ${summary.cursosUpdated} cursos actualizados.`,
+        );
+      } else {
+        flash(
+          `Importación completa: ${summary.materiasAdded} códigos y nombres registrados en "Código de materia".`,
+        );
+      }
+    };
+
+    const hasRowsWithoutCarrera = Boolean(
+      importResult?.rows.some((r) => !r.hasExplicitCarrera),
+    );
+
     return (
       <div className="max-w-5xl mx-auto">
         <div className="pb-5 border-b border-[#e4dccb] dark:border-[#1e2d48] mb-6">
@@ -540,6 +656,72 @@ export function GestorViews({
             {notice}
           </div>
         )}
+
+        {importError && (
+          <div className="mb-4 px-4 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs font-medium text-red-800 dark:text-red-300 flex items-center justify-between gap-3">
+            <span>{importError}</span>
+            <button
+              type="button"
+              onClick={() => setImportError(null)}
+              aria-label="Cerrar aviso"
+              className="p-0.5 rounded hover:bg-red-100 dark:hover:bg-red-900/40 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl p-4 bg-white dark:bg-[#121c30] mb-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-[#f6f3ec] dark:bg-[#1a2844] flex items-center justify-center shrink-0 text-[#162642] dark:text-[#d9bb73]">
+              <FileSpreadsheet className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Hoja de cálculo de materias
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Sube un archivo <strong>.xlsx</strong>, <strong>.xls</strong> o <strong>.csv</strong> con código, nombre, carrera, año y docente para registrarlos automáticamente. Los datos vacíos quedan en <strong>Por asignar</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleSpreadsheetSelected}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => exportTemplateSpreadsheet()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Plantilla
+            </button>
+            <button
+              type="button"
+              disabled={state.cursos.length === 0}
+              onClick={() => exportCursosSpreadsheet([...state.cursos].reverse())}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Exportar
+            </button>
+            <button
+              type="button"
+              disabled={importParsing}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#162642] hover:bg-[#0f1b30] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              {importParsing ? 'Leyendo...' : 'Importar hoja'}
+            </button>
+          </div>
+        </div>
 
         <form
           onSubmit={handleAddCurso}
@@ -673,84 +855,477 @@ export function GestorViews({
           </div>
         </form>
 
-        <div className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48] border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl bg-white dark:bg-[#121c30]">
-          {state.cursos.map((c) => {
-            const st = COURSE_STATUS_META[c.estadoCurso];
-            const isConcluido = c.estadoCurso === 'concluido';
-            return (
-              <div
-                key={c.id}
-                className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
-              >
-                <button
-                  type="button"
-                  onClick={() => setEditingCurso({ ...c })}
-                  className="text-left min-w-0 flex-1 cursor-pointer"
-                >
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-mono tabular-nums">{c.codigo}</span> · {c.carrera} · {c.anio} · {c.mes} ·{' '}
-                    <span className={`font-semibold ${st.className}`}>{st.label}</span>
-                  </p>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {c.nombre}
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {c.docente} · {c.horario} ·{' '}
-                    <span className="font-mono tabular-nums">
-                      {c.inscritos}/{c.cupos} cupos
-                    </span>
-                  </p>
-                </button>
+        {(() => {
+          const allCursoCarreras = Array.from(
+            new Set([...state.catalogs.carreras, ...state.cursos.map((c) => c.carrera)].filter(Boolean)),
+          );
+          const allCursoAnios = Array.from(
+            new Set([...state.catalogs.anios, ...state.cursos.map((c) => c.anio)].filter(Boolean)),
+          );
+          const allCursoMeses = Array.from(
+            new Set([...state.catalogs.meses, ...state.cursos.map((c) => c.mes)].filter(Boolean)),
+          );
+          const allCursoDocentes = Array.from(
+            new Set([...state.catalogs.docentes, ...state.cursos.map((c) => c.docente)].filter(Boolean)),
+          );
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setEditingCurso({ ...c })}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    Editar
-                  </button>
+          const activeCursosFilters =
+            (cursoFilterSearch.trim() ? 1 : 0) +
+            (cursoFilterCarrera !== 'todas' ? 1 : 0) +
+            (cursoFilterAnio !== 'todos' ? 1 : 0) +
+            (cursoFilterMes !== 'todos' ? 1 : 0) +
+            (cursoFilterDocente !== 'todos' ? 1 : 0) +
+            (cursoFilterEstado !== 'todos' ? 1 : 0) +
+            (cursoFilterVisibilidad !== 'todos' ? 1 : 0);
 
-                  {isConcluido ? (
-                    <span className="px-3 py-1.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
-                      Concluido
-                    </span>
-                  ) : (
+          const filteredCursos = [...state.cursos].reverse().filter((c) => {
+            if (cursoFilterCarrera !== 'todas' && c.carrera !== cursoFilterCarrera) return false;
+            if (cursoFilterAnio !== 'todos' && c.anio !== cursoFilterAnio) return false;
+            if (cursoFilterMes !== 'todos' && c.mes !== cursoFilterMes) return false;
+            if (cursoFilterDocente !== 'todos' && c.docente !== cursoFilterDocente) return false;
+            if (cursoFilterEstado !== 'todos' && c.estadoCurso !== cursoFilterEstado) return false;
+            if (cursoFilterVisibilidad === 'visibles' && !c.publicado) return false;
+            if (cursoFilterVisibilidad === 'ocultos' && c.publicado) return false;
+            const term = cursoFilterSearch.trim().toLowerCase();
+            if (term) {
+              return (
+                c.codigo.toLowerCase().includes(term) ||
+                c.nombre.toLowerCase().includes(term) ||
+                c.docente.toLowerCase().includes(term) ||
+                c.carrera.toLowerCase().includes(term)
+              );
+            }
+            return true;
+          });
+
+          const clearCursosFilters = () => {
+            setCursoFilterSearch('');
+            setCursoFilterCarrera('todas');
+            setCursoFilterAnio('todos');
+            setCursoFilterMes('todos');
+            setCursoFilterDocente('todos');
+            setCursoFilterEstado('todos');
+            setCursoFilterVisibilidad('todos');
+          };
+
+          return (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {filteredCursos.length} de {state.cursos.length} materias
+                </p>
+                <div className="flex items-center gap-2">
+                  {activeCursosFilters > 0 && (
                     <button
                       type="button"
-                      onClick={() => handleToggleCourseStart(c)}
-                      className={`px-3 py-1.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
-                        c.estadoCurso === 'en_curso'
-                          ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100/70'
-                          : 'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200/70'
-                      }`}
+                      onClick={clearCursosFilters}
+                      className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-[#162642] dark:hover:text-[#d9bb73] cursor-pointer"
                     >
-                      {c.estadoCurso === 'en_curso' ? 'Iniciado' : 'No iniciado'}
+                      Limpiar filtros
                     </button>
                   )}
-
                   <button
                     type="button"
-                    onClick={() => onSaveCurso({ ...c, publicado: !c.publicado }, false)}
-                    className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    onClick={() => setShowCursosFilter((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      showCursosFilter || activeCursosFilters > 0
+                        ? 'bg-[#162642] border-[#162642] text-white'
+                        : 'bg-white dark:bg-[#121c30] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
                   >
-                    {c.publicado ? 'Ocultar' : 'Mostrar'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onDeleteCurso(c.id)}
-                    aria-label="Eliminar curso"
-                    className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Filtrar{activeCursosFilters > 0 ? ` (${activeCursosFilters})` : ''}</span>
                   </button>
                 </div>
               </div>
-            );
-          })}
-        </div>
+
+              {showCursosFilter && (
+                <div className="border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl p-4 bg-[#f6f3ec]/60 dark:bg-[#121c30] mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="space-y-1 sm:col-span-2 lg:col-span-2">
+                    <label htmlFor="cf-search" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Buscar
+                    </label>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="cf-search"
+                        type="text"
+                        value={cursoFilterSearch}
+                        onChange={(e) => setCursoFilterSearch(e.target.value)}
+                        placeholder="Código, materia o docente"
+                        className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="cf-carrera" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Carrera
+                    </label>
+                    <select
+                      id="cf-carrera"
+                      value={cursoFilterCarrera}
+                      onChange={(e) => setCursoFilterCarrera(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                    >
+                      <option value="todas">Todas</option>
+                      {allCursoCarreras.map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="cf-anio" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Año
+                    </label>
+                    <select
+                      id="cf-anio"
+                      value={cursoFilterAnio}
+                      onChange={(e) => setCursoFilterAnio(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                    >
+                      <option value="todos">Todos</option>
+                      {allCursoAnios.map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="cf-mes" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Mes
+                    </label>
+                    <select
+                      id="cf-mes"
+                      value={cursoFilterMes}
+                      onChange={(e) => setCursoFilterMes(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                    >
+                      <option value="todos">Todos</option>
+                      {allCursoMeses.map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="cf-docente" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Docente
+                    </label>
+                    <select
+                      id="cf-docente"
+                      value={cursoFilterDocente}
+                      onChange={(e) => setCursoFilterDocente(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                    >
+                      <option value="todos">Todos</option>
+                      {allCursoDocentes.map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="cf-estado" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Estado
+                    </label>
+                    <select
+                      id="cf-estado"
+                      value={cursoFilterEstado}
+                      onChange={(e) => setCursoFilterEstado(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                    >
+                      <option value="todos">Todos</option>
+                      <option value="no_iniciado">No iniciado</option>
+                      <option value="en_curso">Iniciado</option>
+                      <option value="concluido">Concluido</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="cf-visibilidad" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Visibilidad
+                    </label>
+                    <select
+                      id="cf-visibilidad"
+                      value={cursoFilterVisibilidad}
+                      onChange={(e) => setCursoFilterVisibilidad(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                    >
+                      <option value="todos">Todos</option>
+                      <option value="visibles">Visibles</option>
+                      <option value="ocultos">Ocultos</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48] border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl bg-white dark:bg-[#121c30]">
+                {filteredCursos.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                    No hay cursos que coincidan con los filtros seleccionados.
+                  </div>
+                ) : (
+                  filteredCursos.map((c) => {
+                    const st = COURSE_STATUS_META[c.estadoCurso];
+                    const isConcluido = c.estadoCurso === 'concluido';
+                    return (
+                      <div
+                        key={c.id}
+                        className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setEditingCurso({ ...c })}
+                          className="text-left min-w-0 flex-1 cursor-pointer"
+                        >
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            <span className="font-mono tabular-nums">{c.codigo}</span> · {c.carrera} · {c.anio} · {c.mes} ·{' '}
+                            <span className={`font-semibold ${st.className}`}>{st.label}</span>
+                          </p>
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {c.nombre}
+                          </p>
+                          <p className="text-xs text-slate-600 dark:text-slate-400">
+                            {c.docente} · {c.horario} ·{' '}
+                            <span className="font-mono tabular-nums">
+                              {c.inscritos}/{c.cupos} cupos
+                            </span>
+                          </p>
+                        </button>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCurso({ ...c })}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Editar
+                          </button>
+
+                          {isConcluido ? (
+                            <span className="px-3 py-1.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                              Concluido
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCourseStart(c)}
+                              className={`px-3 py-1.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                                c.estadoCurso === 'en_curso'
+                                  ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100/70'
+                                  : 'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200/70'
+                              }`}
+                            >
+                              {c.estadoCurso === 'en_curso' ? 'Iniciado' : 'No iniciado'}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => onSaveCurso({ ...c, publicado: !c.publicado }, false)}
+                            className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            {c.publicado ? 'Ocultar' : 'Mostrar'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCurso(c.id)}
+                            aria-label="Eliminar curso"
+                            className="p-1.5 rounded-md border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          );
+        })()}
+
+        {/* Spreadsheet Import Preview Modal */}
+        {importResult && (
+          <div
+            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="max-w-5xl w-full bg-white dark:bg-[#121c30] border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl shadow-lg overflow-hidden my-8">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-[#e4dccb] dark:border-[#1e2d48]">
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                    Vista previa: {importFileName}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Hoja &quot;{importResult.sheetName}&quot; · {importResult.rows.length} materias detectadas
+                    {importResult.skippedRows > 0
+                      ? ` · ${importResult.skippedRows} filas incompletas omitidas`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setImportResult(null)}
+                  aria-label="Cerrar vista previa"
+                  className="w-8 h-8 rounded-md flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start bg-[#f6f3ec]/60 dark:bg-[#0c1322]/60 border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl p-4">
+                  <div className="space-y-2.5 text-xs">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={importCreateCourses}
+                        onChange={(e) => setImportCreateCourses(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300"
+                      />
+                      <span className="text-slate-700 dark:text-slate-200">
+                        <strong>Crear o actualizar cursos automáticamente</strong> (los cursos nuevos nacen como <em>No iniciado</em> y los datos vacíos quedan en <em>{UNASSIGNED_LABEL}</em>).
+                      </span>
+                    </label>
+                    {importCreateCourses && (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                        Si una materia ya existe en la misma carrera (mismo código y carrera), <strong>se actualiza sin duplicarse</strong> y conserva sus inscritos, notas y estado.
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Todos los códigos y nombres se registran automáticamente en el selector de <strong>Código de materia</strong>.
+                    </p>
+                  </div>
+
+                  {hasRowsWithoutCarrera && (
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="import-default-carrera"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Carrera para filas sin carrera en la hoja
+                      </label>
+                      <input
+                        id="import-default-carrera"
+                        type="text"
+                        list="import-carreras-list"
+                        value={importDefaultCarrera}
+                        onChange={(e) => setImportDefaultCarrera(e.target.value)}
+                        placeholder={UNASSIGNED_LABEL}
+                        className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                      />
+                      <datalist id="import-carreras-list">
+                        {state.catalogs.carreras.map((c) => (
+                          <option key={c} value={c} />
+                        ))}
+                      </datalist>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Si lo dejas vacío, se guardará como <strong>{UNASSIGNED_LABEL}</strong>.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="max-h-80 overflow-auto border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="sticky top-0 bg-[#f6f3ec] dark:bg-[#1a2844] text-slate-700 dark:text-slate-200 border-b border-[#e4dccb] dark:border-[#1e2d48]">
+                      <tr>
+                        {importCreateCourses && (
+                          <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Acción</th>
+                        )}
+                        <th className="py-2.5 px-3 font-semibold">Código</th>
+                        <th className="py-2.5 px-3 font-semibold">Nombre de materia</th>
+                        <th className="py-2.5 px-3 font-semibold">Carrera</th>
+                        <th className="py-2.5 px-3 font-semibold">Año</th>
+                        <th className="py-2.5 px-3 font-semibold">Mes</th>
+                        <th className="py-2.5 px-3 font-semibold">Docente</th>
+                        <th className="py-2.5 px-3 font-semibold">Horario</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">Cupos</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48]">
+                      {(() => {
+                        const existingKeys = new Set(
+                          state.cursos.map(
+                            (c) => `${c.codigo.toUpperCase()}||${c.carrera.toLowerCase()}`,
+                          ),
+                        );
+                        const seenKeys = new Set<string>();
+                        return importResult.rows.map((row) => {
+                          const carreraPreview = row.hasExplicitCarrera
+                            ? row.carrera
+                            : importDefaultCarrera.trim() || UNASSIGNED_LABEL;
+                          const key = `${row.codigo.toUpperCase()}||${carreraPreview.toLowerCase()}`;
+                          const isUpdate = existingKeys.has(key) || seenKeys.has(key);
+                          seenKeys.add(key);
+                          return (
+                            <tr key={`${row.rowIndex}-${row.codigo}`} className="bg-white dark:bg-[#0c1322]">
+                              {importCreateCourses && (
+                                <td className="py-2 px-3 whitespace-nowrap">
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      isUpdate
+                                        ? 'text-amber-700 dark:text-amber-400'
+                                        : 'text-emerald-700 dark:text-emerald-400'
+                                    }`}
+                                  >
+                                    {isUpdate ? 'Actualizar' : 'Nuevo'}
+                                  </span>
+                                </td>
+                              )}
+                              <td className="py-2 px-3 font-mono font-semibold whitespace-nowrap">
+                                {row.codigo}
+                              </td>
+                              <td className="py-2 px-3 font-medium text-slate-900 dark:text-slate-100">
+                                {row.nombre}
+                              </td>
+                              <td className="py-2 px-3 text-slate-600 dark:text-slate-300">
+                                {carreraPreview}
+                              </td>
+                              <td className="py-2 px-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                {row.anio}
+                              </td>
+                              <td className="py-2 px-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                {row.mes}
+                              </td>
+                              <td className="py-2 px-3 text-slate-600 dark:text-slate-300">
+                                {row.docente}
+                              </td>
+                              <td className="py-2 px-3 text-slate-600 dark:text-slate-300">
+                                {row.horario}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                                {row.cupos}
+                              </td>
+                            </tr>
+                          );
+                        });
+                      })()}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setImportResult(null)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmImport}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#162642] hover:bg-[#0f1b30] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    Importar y registrar ({importResult.rows.length})
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Edit Curso Modal */}
         {editingCurso && (
@@ -1128,68 +1703,204 @@ export function GestorViews({
           </div>
         </form>
 
-        <div className="overflow-x-auto border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-[#e4dccb] dark:border-[#1e2d48] bg-[#f6f3ec] dark:bg-[#121c30] text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <th className="py-3 px-4">Nombre</th>
-                <th className="py-3 px-4">Usuario</th>
-                <th className="py-3 px-4">Rol</th>
-                <th className="py-3 px-4">Carrera(s)</th>
-                <th className="py-3 px-4 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48] text-sm">
-              {state.users.map((u) => {
-                const carrerasList = u.carreras && u.carreras.length > 0 ? u.carreras : [u.carrera];
-                return (
-                  <tr
-                    key={u.id}
-                    onClick={() => openEditUser(u)}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-900/60 cursor-pointer transition-colors"
+        {(() => {
+          const allUserCarreras = Array.from(
+            new Set(
+              [
+                ...state.catalogs.carreras,
+                ...state.users.flatMap((u) =>
+                  u.carreras && u.carreras.length > 0 ? u.carreras : [u.carrera],
+                ),
+              ].filter(Boolean),
+            ),
+          );
+
+          const activeUsuariosFilters =
+            (usuarioFilterSearch.trim() ? 1 : 0) +
+            (usuarioFilterRol !== 'todos' ? 1 : 0) +
+            (usuarioFilterCarrera !== 'todas' ? 1 : 0);
+
+          const filteredUsers = state.users.filter((u) => {
+            if (usuarioFilterRol !== 'todos' && u.role !== usuarioFilterRol) return false;
+            const list = u.carreras && u.carreras.length > 0 ? u.carreras : [u.carrera];
+            if (usuarioFilterCarrera !== 'todas' && !list.includes(usuarioFilterCarrera)) {
+              return false;
+            }
+            const term = usuarioFilterSearch.trim().toLowerCase();
+            if (term) {
+              return (
+                u.nombre.toLowerCase().includes(term) ||
+                u.usuario.toLowerCase().includes(term) ||
+                (u.email && u.email.toLowerCase().includes(term))
+              );
+            }
+            return true;
+          });
+
+          const clearUsuariosFilters = () => {
+            setUsuarioFilterSearch('');
+            setUsuarioFilterRol('todos');
+            setUsuarioFilterCarrera('todas');
+          };
+
+          return (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {filteredUsers.length} de {state.users.length} usuarios
+                </p>
+                <div className="flex items-center gap-2">
+                  {activeUsuariosFilters > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearUsuariosFilters}
+                      className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-[#162642] dark:hover:text-[#d9bb73] cursor-pointer"
+                    >
+                      Limpiar filtros
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowUsuariosFilter((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      showUsuariosFilter || activeUsuariosFilters > 0
+                        ? 'bg-[#162642] border-[#162642] text-white'
+                        : 'bg-white dark:bg-[#121c30] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
                   >
-                    <td className="py-3 px-4 font-medium">{u.nombre}</td>
-                    <td className="py-3 px-4 font-mono text-xs">{u.usuario}</td>
-                    <td className="py-3 px-4 text-xs capitalize font-semibold text-[#162642] dark:text-[#d9bb73]">
-                      {u.role}
-                    </td>
-                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400">
-                      {carrerasList.join(' · ')}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEditUser(u);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          Editar
-                        </button>
-                        {u.id !== 'u-gestor-01' && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteUser(u.id);
-                            }}
-                            aria-label={`Eliminar ${u.nombre}`}
-                            className="p-1.5 rounded-md text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Filtrar{activeUsuariosFilters > 0 ? ` (${activeUsuariosFilters})` : ''}</span>
+                  </button>
+                </div>
+              </div>
+
+              {showUsuariosFilter && (
+                <div className="border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl p-4 bg-[#f6f3ec]/60 dark:bg-[#121c30] mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="uf-search" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Buscar
+                    </label>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="uf-search"
+                        type="text"
+                        value={usuarioFilterSearch}
+                        onChange={(e) => setUsuarioFilterSearch(e.target.value)}
+                        placeholder="Nombre, usuario o correo"
+                        className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="uf-rol" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Rol
+                    </label>
+                    <select
+                      id="uf-rol"
+                      value={usuarioFilterRol}
+                      onChange={(e) => setUsuarioFilterRol(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                    >
+                      <option value="todos">Todos</option>
+                      {ROLE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="uf-carrera" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Carrera
+                    </label>
+                    <select
+                      id="uf-carrera"
+                      value={usuarioFilterCarrera}
+                      onChange={(e) => setUsuarioFilterCarrera(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                    >
+                      <option value="todas">Todas</option>
+                      {allUserCarreras.map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div className="overflow-x-auto border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#e4dccb] dark:border-[#1e2d48] bg-[#f6f3ec] dark:bg-[#121c30] text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      <th className="py-3 px-4">Nombre</th>
+                      <th className="py-3 px-4">Usuario</th>
+                      <th className="py-3 px-4">Rol</th>
+                      <th className="py-3 px-4">Carrera(s)</th>
+                      <th className="py-3 px-4 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48] text-sm">
+                    {filteredUsers.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                          No hay usuarios que coincidan con los filtros seleccionados.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredUsers.map((u) => {
+                        const carrerasList =
+                          u.carreras && u.carreras.length > 0 ? u.carreras : [u.carrera];
+                        return (
+                          <tr
+                            key={u.id}
+                            onClick={() => openEditUser(u)}
+                            className="hover:bg-slate-50 dark:hover:bg-slate-900/60 cursor-pointer transition-colors"
                           >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                            <td className="py-3 px-4 font-medium">{u.nombre}</td>
+                            <td className="py-3 px-4 font-mono text-xs">{u.usuario}</td>
+                            <td className="py-3 px-4 text-xs capitalize font-semibold text-[#162642] dark:text-[#d9bb73]">
+                              {u.role}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400">
+                              {carrerasList.join(' · ')}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditUser(u);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-white dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  Editar
+                                </button>
+                                {u.id !== 'u-gestor-01' && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onDeleteUser(u.id);
+                                    }}
+                                    aria-label={`Eliminar ${u.nombre}`}
+                                    className="p-1.5 rounded-md text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          );
+        })()}
 
         {/* Edit Usuario Modal */}
         {editingUser && (
@@ -1521,7 +2232,46 @@ export function GestorViews({
         r.anio.toLowerCase() === selectedYear.toLowerCase(),
     );
 
-    const regByCourseId = new Map(alumnoRegs.map((r) => [r.cursoId, r]));
+    const regByCourseId = new Map<string, (typeof alumnoRegs)[number]>();
+    for (const r of alumnoRegs) {
+      const existing = regByCourseId.get(r.cursoId);
+      if (!existing) {
+        regByCourseId.set(r.cursoId, r);
+      } else {
+        const existingRetirado =
+          existing.estado === 'retirado' || existing.estadoDocente === 'retirado';
+        const currentRetirado = r.estado === 'retirado' || r.estadoDocente === 'retirado';
+        if (existingRetirado && !currentRetirado) {
+          regByCourseId.set(r.cursoId, r);
+        }
+      }
+    }
+
+    const mesesDisponibles = Array.from(
+      new Set(materiasDelAnio.map((m) => m.mes).filter(Boolean)),
+    );
+    const activeAlumnoRegFilters =
+      (alumnoRegFilterSearch.trim() ? 1 : 0) +
+      (alumnoRegFilterMes !== 'todos' ? 1 : 0) +
+      (alumnoRegFilterEstado !== 'todos' ? 1 : 0);
+
+    const materiasFiltradas = materiasDelAnio.filter((materia) => {
+      if (alumnoRegFilterMes !== 'todos' && materia.mes !== alumnoRegFilterMes) return false;
+      const term = alumnoRegFilterSearch.trim().toLowerCase();
+      if (
+        term &&
+        !materia.codigo.toLowerCase().includes(term) &&
+        !materia.nombre.toLowerCase().includes(term)
+      ) {
+        return false;
+      }
+      if (alumnoRegFilterEstado !== 'todos') {
+        const reg = regByCourseId.get(materia.id);
+        const eff = reg ? (reg.publicado ? reg.estado : reg.estadoDocente) : 'sin_estado';
+        if (eff !== alumnoRegFilterEstado) return false;
+      }
+      return true;
+    });
 
     return (
       <div className="max-w-5xl mx-auto">
@@ -1543,31 +2293,116 @@ export function GestorViews({
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Seleccionar año académico"
-          className="flex flex-wrap items-center gap-2 mb-6"
-        >
-          {yearsToShow.slice(0, 5).map((anio) => {
-            const active = selectedYear === anio;
-            return (
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div
+            role="tablist"
+            aria-label="Seleccionar año académico"
+            className="flex flex-wrap items-center gap-2"
+          >
+            {yearsToShow.slice(0, 5).map((anio) => {
+              const active = selectedYear === anio;
+              return (
+                <button
+                  key={anio}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSelectedYear(anio)}
+                  className={`px-4 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-[#162642] border-[#162642] text-white'
+                      : 'bg-white dark:bg-[#121c30] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {anio}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {activeAlumnoRegFilters > 0 && (
               <button
-                key={anio}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSelectedYear(anio)}
-                className={`px-4 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-[#162642] border-[#162642] text-white'
-                    : 'bg-white dark:bg-[#121c30] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
+                onClick={() => {
+                  setAlumnoRegFilterSearch('');
+                  setAlumnoRegFilterMes('todos');
+                  setAlumnoRegFilterEstado('todos');
+                }}
+                className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-[#162642] dark:hover:text-[#d9bb73] cursor-pointer"
               >
-                {anio}
+                Limpiar filtros
               </button>
-            );
-          })}
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAlumnoRegFilter((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                showAlumnoRegFilter || activeAlumnoRegFilters > 0
+                  ? 'bg-[#162642] border-[#162642] text-white'
+                  : 'bg-white dark:bg-[#121c30] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filtrar{activeAlumnoRegFilters > 0 ? ` (${activeAlumnoRegFilters})` : ''}</span>
+            </button>
+          </div>
         </div>
+
+        {showAlumnoRegFilter && (
+          <div className="border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl p-4 bg-[#f6f3ec]/60 dark:bg-[#121c30] mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label htmlFor="arf-search" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                Buscar
+              </label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="arf-search"
+                  type="text"
+                  value={alumnoRegFilterSearch}
+                  onChange={(e) => setAlumnoRegFilterSearch(e.target.value)}
+                  placeholder="Código o materia"
+                  className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="arf-mes" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                Mes
+              </label>
+              <select
+                id="arf-mes"
+                value={alumnoRegFilterMes}
+                onChange={(e) => setAlumnoRegFilterMes(e.target.value)}
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+              >
+                <option value="todos">Todos</option>
+                {mesesDisponibles.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="arf-estado" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                Estado
+              </label>
+              <select
+                id="arf-estado"
+                value={alumnoRegFilterEstado}
+                onChange={(e) => setAlumnoRegFilterEstado(e.target.value)}
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+              >
+                <option value="todos">Todos</option>
+                <option value="en_curso">En curso</option>
+                <option value="aprobado">Aprobado</option>
+                <option value="reprobado">Reprobado</option>
+                <option value="retirado">Retirado</option>
+                <option value="sin_estado">Sin estado</option>
+              </select>
+            </div>
+          </div>
+        )}
 
         <div className="overflow-x-auto border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl">
           <table className="w-full text-left border-collapse">
@@ -1581,14 +2416,20 @@ export function GestorViews({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48] text-sm">
-              {materiasDelAnio.length === 0 ? (
+              {materiasFiltradas.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-10 text-center text-slate-500 dark:text-slate-400">
-                    No hay materias registradas en el plan de <strong>{carrera}</strong> para <strong>{selectedYear}</strong>. Puedes crearlas desde la sección Cursos.
+                    {materiasDelAnio.length === 0 ? (
+                      <>
+                        No hay materias registradas en el plan de <strong>{carrera}</strong> para <strong>{selectedYear}</strong>. Puedes crearlas desde la sección Cursos.
+                      </>
+                    ) : (
+                      'No hay materias que coincidan con los filtros seleccionados.'
+                    )}
                   </td>
                 </tr>
               ) : (
-                materiasDelAnio.map((materia) => {
+                materiasFiltradas.map((materia) => {
                   const reg = regByCourseId.get(materia.id);
                   const nota =
                     reg && reg.estadoDocente !== 'retirado'
@@ -1648,6 +2489,49 @@ export function GestorViews({
     );
   }
 
+  const allRegistroCarreras = Array.from(
+    new Set(
+      [
+        ...state.catalogs.carreras,
+        ...alumnos.flatMap((a) => (a.carreras && a.carreras.length > 0 ? a.carreras : [a.carrera])),
+        ...state.registros.map((r) => r.carrera),
+      ].filter(Boolean),
+    ),
+  );
+
+  const activeRegistrosFilters =
+    (registroFilterSearch.trim() ? 1 : 0) + (registroFilterCarrera !== 'todas' ? 1 : 0);
+
+  const filteredAlumnos = alumnos
+    .map((alumno) => {
+      const carrerasList = Array.from(
+        new Set(
+          [
+            ...(alumno.carreras && alumno.carreras.length > 0
+              ? alumno.carreras
+              : [alumno.carrera]),
+            ...state.registros
+              .filter((r) => r.userId === alumno.id)
+              .map((r) => r.carrera),
+          ].filter(Boolean),
+        ),
+      );
+      return { alumno, carrerasList };
+    })
+    .filter(({ alumno, carrerasList }) => {
+      if (registroFilterCarrera !== 'todas' && !carrerasList.includes(registroFilterCarrera)) {
+        return false;
+      }
+      const term = registroFilterSearch.trim().toLowerCase();
+      if (term) {
+        return (
+          alumno.nombre.toLowerCase().includes(term) ||
+          alumno.usuario.toLowerCase().includes(term)
+        );
+      }
+      return true;
+    });
+
   return (
     <div className="max-w-5xl mx-auto">
       <div className="pb-5 border-b border-[#e4dccb] dark:border-[#1e2d48] mb-6">
@@ -1657,25 +2541,88 @@ export function GestorViews({
         </p>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          {filteredAlumnos.length} de {alumnos.length} alumnos
+        </p>
+        <div className="flex items-center gap-2">
+          {activeRegistrosFilters > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setRegistroFilterSearch('');
+                setRegistroFilterCarrera('todas');
+              }}
+              className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-[#162642] dark:hover:text-[#d9bb73] cursor-pointer"
+            >
+              Limpiar filtros
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowRegistrosFilter((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+              showRegistrosFilter || activeRegistrosFilters > 0
+                ? 'bg-[#162642] border-[#162642] text-white'
+                : 'bg-white dark:bg-[#121c30] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Filtrar{activeRegistrosFilters > 0 ? ` (${activeRegistrosFilters})` : ''}</span>
+          </button>
+        </div>
+      </div>
+
+      {showRegistrosFilter && (
+        <div className="border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl p-4 bg-[#f6f3ec]/60 dark:bg-[#121c30] mb-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label htmlFor="rf-search" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+              Buscar
+            </label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="rf-search"
+                type="text"
+                value={registroFilterSearch}
+                onChange={(e) => setRegistroFilterSearch(e.target.value)}
+                placeholder="Nombre o usuario del alumno"
+                className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="rf-carrera" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+              Carrera
+            </label>
+            <select
+              id="rf-carrera"
+              value={registroFilterCarrera}
+              onChange={(e) => setRegistroFilterCarrera(e.target.value)}
+              className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+            >
+              <option value="todas">Todas</option>
+              {allRegistroCarreras.map((opt) => (
+                <option key={opt} value={opt}>{opt}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
       <div className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48] border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl bg-white dark:bg-[#121c30]">
-        {alumnos.length === 0 ? (
+        {filteredAlumnos.length === 0 ? (
           <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-            No hay alumnos registrados todavía.
+            {alumnos.length === 0
+              ? 'No hay alumnos registrados todavía.'
+              : 'No hay alumnos que coincidan con los filtros seleccionados.'}
           </div>
         ) : (
-          alumnos.map((alumno) => {
-            const carrerasList = Array.from(
-              new Set(
-                [
-                  ...(alumno.carreras && alumno.carreras.length > 0
-                    ? alumno.carreras
-                    : [alumno.carrera]),
-                  ...state.registros
-                    .filter((r) => r.userId === alumno.id)
-                    .map((r) => r.carrera),
-                ].filter(Boolean),
-              ),
-            );
+          filteredAlumnos.map(({ alumno, carrerasList }) => {
+            const visibleCarreras =
+              registroFilterCarrera === 'todas'
+                ? carrerasList
+                : carrerasList.filter((c) => c === registroFilterCarrera);
 
             return (
               <div key={alumno.id} className="p-5 flex flex-col gap-3">
@@ -1683,7 +2630,7 @@ export function GestorViews({
                   {alumno.nombre}
                 </h2>
                 <div className="space-y-2">
-                  {carrerasList.map((carrera) => (
+                  {visibleCarreras.map((carrera) => (
                     <div
                       key={carrera}
                       className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5 px-3.5 rounded-lg bg-[#f6f3ec] dark:bg-slate-800/60"
@@ -1693,6 +2640,9 @@ export function GestorViews({
                         type="button"
                         onClick={() => {
                           setSelectedYear(ACADEMIC_YEARS[0]);
+                          setAlumnoRegFilterSearch('');
+                          setAlumnoRegFilterMes('todos');
+                          setAlumnoRegFilterEstado('todos');
                           setSelectedAlumnoView({ userId: alumno.id, carrera });
                         }}
                         className="px-4 py-1.5 rounded-md bg-[#162642] hover:bg-[#0f1b30] text-white text-xs font-semibold whitespace-nowrap self-start sm:self-auto cursor-pointer"

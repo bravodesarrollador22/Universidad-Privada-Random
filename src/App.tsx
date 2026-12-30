@@ -42,6 +42,7 @@ import {
 import {
   AlumnoTab,
   Curso,
+  DEFAULT_ESQUEMA_NOTAS,
   DocenteTab,
   EsquemaNotas,
   GestorTab,
@@ -58,6 +59,7 @@ import {
   SolicitudModificacion,
   UserRole,
 } from './types';
+import { ParsedCourseRow, UNASSIGNED_LABEL } from './utils/courseSpreadsheet';
 
 type StringCatalogKey = Exclude<keyof PortalCatalogs, 'materias'>;
 
@@ -384,41 +386,67 @@ function PortalApp() {
   const handleEnrollCourse = (curso: Curso) => {
     if (!currentUser || !stateRef.current) return;
     const current = stateRef.current;
-    const already = current.registros.some(
+    const alreadyActive = current.registros.some(
       (r) =>
         r.userId === currentUser.id &&
         r.cursoId === curso.id &&
         r.estado !== 'retirado' &&
         r.estadoDocente !== 'retirado',
     );
-    if (already || curso.inscritos >= curso.cupos) return;
-    const newReg: Registro = {
-      id: `reg-${Date.now()}`,
-      userId: currentUser.id,
-      estudianteNombre: currentUser.nombre,
-      cursoId: curso.id,
-      cursoCodigo: curso.codigo,
-      cursoNombre: curso.nombre,
-      carrera: curso.carrera,
-      anio: curso.anio,
-      mes: curso.mes,
-      docente: curso.docente,
-      periodo: current.config.cicloActivo,
-      estadoDocente: 'en_curso',
-      publicado: false,
-      estado: 'en_curso',
-    };
+    if (alreadyActive || curso.inscritos >= curso.cupos) return;
+
+    const existingWithdrawn = current.registros.find(
+      (r) =>
+        r.userId === currentUser.id &&
+        r.cursoId === curso.id &&
+        (r.estado === 'retirado' || r.estadoDocente === 'retirado'),
+    );
+
+    const targetReg: Registro = existingWithdrawn
+      ? {
+          ...existingWithdrawn,
+          estudianteNombre: currentUser.nombre,
+          cursoCodigo: curso.codigo,
+          cursoNombre: curso.nombre,
+          carrera: curso.carrera,
+          anio: curso.anio,
+          mes: curso.mes,
+          docente: curso.docente,
+          periodo: current.config.cicloActivo,
+          estadoDocente: 'en_curso',
+          publicado: false,
+          estado: 'en_curso',
+        }
+      : {
+          id: `reg-${Date.now()}`,
+          userId: currentUser.id,
+          estudianteNombre: currentUser.nombre,
+          cursoId: curso.id,
+          cursoCodigo: curso.codigo,
+          cursoNombre: curso.nombre,
+          carrera: curso.carrera,
+          anio: curso.anio,
+          mes: curso.mes,
+          docente: curso.docente,
+          periodo: current.config.cicloActivo,
+          estadoDocente: 'en_curso',
+          publicado: false,
+          estado: 'en_curso',
+        };
+
     const updatedCurso: Curso = {
       ...curso,
       inscritos: curso.inscritos + 1,
-      estadoCurso: curso.estadoCurso === 'no_iniciado' ? 'en_curso' : curso.estadoCurso,
     };
+
     persistState((prev) => ({
       ...prev,
-      registros: [newReg, ...prev.registros],
+      registros: existingWithdrawn
+        ? prev.registros.map((r) => (r.id === existingWithdrawn.id ? targetReg : r))
+        : [targetReg, ...prev.registros],
       cursos: prev.cursos.map((c) => (c.id === curso.id ? updatedCurso : c)),
     }));
-    void pushRegistroToCloud(newReg);
+    void pushRegistroToCloud(targetReg);
     void pushCursoToCloud(updatedCurso);
   };
 
@@ -707,6 +735,170 @@ function PortalApp() {
     void deleteCursoFromCloud(id);
   };
 
+  const handleImportCourses = (options: {
+    rows: ParsedCourseRow[];
+    createCourses: boolean;
+    defaultCarrera: string;
+  }) => {
+    const { rows, createCourses, defaultCarrera } = options;
+    let materiasAdded = 0;
+    let cursosCreated = 0;
+    let cursosUpdated = 0;
+    const createdCursos: Curso[] = [];
+    const updatedCursoIds = new Set<string>();
+
+    const appendUnique = (list: string[], value: string): string[] => {
+      const cleaned = value.trim();
+      if (!cleaned || cleaned.toLowerCase() === UNASSIGNED_LABEL.toLowerCase()) return list;
+      if (list.some((item) => item.toLowerCase() === cleaned.toLowerCase())) return list;
+      return [...list, cleaned];
+    };
+
+    const baseTs = Date.now();
+    const next = persistState((prev) => {
+      let nextCarreras = prev.catalogs.carreras;
+      let nextAnios = prev.catalogs.anios;
+      let nextMeses = prev.catalogs.meses;
+      let nextDocentes = prev.catalogs.docentes;
+      let nextHorarios = prev.catalogs.horarios;
+      const nextMaterias = [...prev.catalogs.materias];
+      const existingMateriaIdx = new Map<string, number>();
+      nextMaterias.forEach((m, idx) => existingMateriaIdx.set(m.codigo.toUpperCase(), idx));
+
+      const nextCursos = [...prev.cursos];
+      const existingCourseIdx = new Map<string, number>();
+      nextCursos.forEach((c, idx) => {
+        const key = `${c.codigo.toUpperCase()}||${c.carrera.toLowerCase()}`;
+        if (!existingCourseIdx.has(key)) {
+          existingCourseIdx.set(key, idx);
+        }
+      });
+
+      rows.forEach((row, idx) => {
+        const codigo = row.codigo.trim().toUpperCase();
+        const nombre = row.nombre.trim();
+        if (!codigo || !nombre) return;
+
+        const carreraFinal = row.hasExplicitCarrera
+          ? row.carrera
+          : defaultCarrera.trim() || UNASSIGNED_LABEL;
+        const anioFinal = row.anio || UNASSIGNED_LABEL;
+        const mesFinal = row.mes || UNASSIGNED_LABEL;
+        const docenteFinal = row.docente || UNASSIGNED_LABEL;
+        const horarioFinal = row.horario || UNASSIGNED_LABEL;
+        const cuposFinal = Math.max(1, Math.min(500, Number(row.cupos) || 35));
+
+        const matIdx = existingMateriaIdx.get(codigo);
+        if (matIdx === undefined) {
+          existingMateriaIdx.set(codigo, nextMaterias.length);
+          nextMaterias.push({ codigo, nombre });
+          materiasAdded += 1;
+        } else if (nextMaterias[matIdx].nombre !== nombre) {
+          nextMaterias[matIdx] = { codigo, nombre };
+        }
+
+        nextCarreras = appendUnique(nextCarreras, carreraFinal);
+        nextAnios = appendUnique(nextAnios, anioFinal);
+        nextMeses = appendUnique(nextMeses, mesFinal);
+        nextDocentes = appendUnique(nextDocentes, docenteFinal);
+        nextHorarios = appendUnique(nextHorarios, horarioFinal);
+
+        if (createCourses) {
+          const dupKey = `${codigo}||${carreraFinal.toLowerCase()}`;
+          const existingIdx = existingCourseIdx.get(dupKey);
+
+          if (existingIdx !== undefined) {
+            const current = nextCursos[existingIdx];
+            const nextDesc = row.descripcion ? row.descripcion : current.descripcion;
+            const changed =
+              current.nombre !== nombre ||
+              current.anio !== anioFinal ||
+              current.mes !== mesFinal ||
+              current.docente !== docenteFinal ||
+              current.horario !== horarioFinal ||
+              current.cupos !== cuposFinal ||
+              current.descripcion !== nextDesc;
+
+            nextCursos[existingIdx] = {
+              ...current,
+              nombre,
+              anio: anioFinal,
+              mes: mesFinal,
+              docente: docenteFinal,
+              horario: horarioFinal,
+              cupos: cuposFinal,
+              descripcion: nextDesc,
+            };
+
+            if (changed && !createdCursos.some((c) => c.id === current.id)) {
+              if (!updatedCursoIds.has(current.id)) {
+                updatedCursoIds.add(current.id);
+                cursosUpdated += 1;
+              }
+            }
+          } else {
+            const curso: Curso = {
+              id: `cur-${baseTs}-${idx}`,
+              codigo,
+              nombre,
+              carrera: carreraFinal,
+              anio: anioFinal,
+              mes: mesFinal,
+              docente: docenteFinal,
+              horario: horarioFinal,
+              cupos: cuposFinal,
+              inscritos: 0,
+              descripcion: row.descripcion || 'Asignatura registrada desde hoja de cálculo.',
+              publicado: true,
+              estadoCurso: 'no_iniciado',
+              notasPublicadas: false,
+              notasBloqueadas: false,
+              esquemaNotas: { ...DEFAULT_ESQUEMA_NOTAS },
+            };
+            existingCourseIdx.set(dupKey, nextCursos.length);
+            nextCursos.push(curso);
+            createdCursos.push(curso);
+            cursosCreated += 1;
+          }
+        }
+      });
+
+      // Keep newly created courses at the front (reversed so GestorViews's reverse renders sheet order)
+      let finalCursos = nextCursos;
+      if (createdCursos.length > 0) {
+        const createdIds = new Set(createdCursos.map((c) => c.id));
+        const existingOnly = nextCursos.filter((c) => !createdIds.has(c.id));
+        const syncedCreated = nextCursos.filter((c) => createdIds.has(c.id));
+        finalCursos = [...syncedCreated.reverse(), ...existingOnly];
+      }
+
+      return {
+        ...prev,
+        catalogs: {
+          carreras: nextCarreras,
+          anios: nextAnios,
+          meses: nextMeses,
+          docentes: nextDocentes,
+          horarios: nextHorarios,
+          materias: nextMaterias,
+        },
+        cursos: finalCursos,
+      };
+    });
+
+    if (next) {
+      void pushConfigToCloud(next.config, next.catalogs);
+      const createdIds = new Set(createdCursos.map((c) => c.id));
+      for (const curso of next.cursos) {
+        if (createdIds.has(curso.id) || updatedCursoIds.has(curso.id)) {
+          void pushCursoToCloud(curso);
+        }
+      }
+    }
+
+    return { materiasAdded, cursosCreated, cursosUpdated };
+  };
+
   const handleCreateUser = async (
     userData: Omit<PortalUser, 'id' | 'passwordHash'>,
     plainPassword: string,
@@ -823,6 +1015,7 @@ function PortalApp() {
             onDeleteNoticia={handleDeleteNoticia}
             onSaveCurso={handleSaveCurso}
             onDeleteCurso={handleDeleteCurso}
+            onImportCourses={handleImportCourses}
             onCreateUser={handleCreateUser}
             onUpdateUser={handleUpdateUser}
             onDeleteUser={handleDeleteUser}

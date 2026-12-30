@@ -1,5 +1,17 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { Check, Lock, MessageSquare, Minus, Plus, Printer, Save, Send, X } from 'lucide-react';
+import {
+  Check,
+  Lock,
+  MessageSquare,
+  Minus,
+  Plus,
+  Printer,
+  Save,
+  Search,
+  Send,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import {
   CourseStatus,
   Curso,
@@ -116,6 +128,14 @@ export function DocenteViews({
 
   const [carreraFilter, setCarreraFilter] = useState<string>('todas');
   const [anioFilter, setAnioFilter] = useState<string>('todos');
+  const [showCourseExtraFilter, setShowCourseExtraFilter] = useState(false);
+  const [courseSearch, setCourseSearch] = useState('');
+  const [mesFilter, setMesFilter] = useState<string>('todos');
+  const [estadoCursoFilter, setEstadoCursoFilter] = useState<string>('todos');
+
+  const [showStudentFilter, setShowStudentFilter] = useState(false);
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentEstadoFilter, setStudentEstadoFilter] = useState<string>('todos');
 
   const carrerasDisponibles = useMemo(
     () => Array.from(new Set(displayCourses.map((c) => c.carrera))),
@@ -137,7 +157,59 @@ export function DocenteViews({
   const effectiveAnioFilter =
     anioFilter === 'todos' || aniosDisponibles.includes(anioFilter) ? anioFilter : 'todos';
 
+  const mesesDisponibles = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          displayCourses
+            .filter(
+              (c) =>
+                (carreraFilter === 'todas' || c.carrera === carreraFilter) &&
+                (effectiveAnioFilter === 'todos' || c.anio === effectiveAnioFilter),
+            )
+            .map((c) => c.mes)
+            .filter(Boolean),
+        ),
+      ),
+    [displayCourses, carreraFilter, effectiveAnioFilter],
+  );
+
+  const effectiveMesFilter =
+    mesFilter === 'todos' || mesesDisponibles.includes(mesFilter) ? mesFilter : 'todos';
+
+  const activeCourseExtraFilters =
+    (courseSearch.trim() ? 1 : 0) +
+    (effectiveMesFilter !== 'todos' ? 1 : 0) +
+    (estadoCursoFilter !== 'todos' ? 1 : 0);
+
   const filteredCourses = useMemo(
+    () =>
+      displayCourses.filter((c) => {
+        if (carreraFilter !== 'todas' && c.carrera !== carreraFilter) return false;
+        if (effectiveAnioFilter !== 'todos' && c.anio !== effectiveAnioFilter) return false;
+        if (effectiveMesFilter !== 'todos' && c.mes !== effectiveMesFilter) return false;
+        if (estadoCursoFilter !== 'todos' && c.estadoCurso !== estadoCursoFilter) return false;
+        const term = courseSearch.trim().toLowerCase();
+        if (term) {
+          return (
+            c.codigo.toLowerCase().includes(term) ||
+            c.nombre.toLowerCase().includes(term) ||
+            c.mes.toLowerCase().includes(term)
+          );
+        }
+        return true;
+      }),
+    [
+      displayCourses,
+      carreraFilter,
+      effectiveAnioFilter,
+      effectiveMesFilter,
+      estadoCursoFilter,
+      courseSearch,
+    ],
+  );
+
+  const coursesByCareerYear = useMemo(
     () =>
       displayCourses.filter(
         (c) =>
@@ -154,7 +226,7 @@ export function DocenteViews({
   const [motivoDraft, setMotivoDraft] = useState('');
 
   const activeCourse =
-    filteredCourses.find((c) => c.id === selectedCourseId) || filteredCourses[0] || null;
+    coursesByCareerYear.find((c) => c.id === selectedCourseId) || coursesByCareerYear[0] || null;
   const activeCourseId = activeCourse?.id || '';
   const activeEsquema: EsquemaNotas = activeCourse?.esquemaNotas || DEFAULT_ESQUEMA_NOTAS;
 
@@ -192,52 +264,152 @@ export function DocenteViews({
   const publishedNoticias = state.noticias.filter((n) => n.publicado);
 
   const renderFilterBar = (idPrefix: string) => (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-2xl">
-      <div className="space-y-1">
-        <label
-          htmlFor={`${idPrefix}-carrera`}
-          className="block text-xs font-semibold text-slate-600 dark:text-slate-400"
-        >
-          Carrera
-        </label>
-        <select
-          id={`${idPrefix}-carrera`}
-          value={carreraFilter}
-          onChange={(e) => {
-            setCarreraFilter(e.target.value);
-            setAnioFilter('todos');
-          }}
-          className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121c30] text-xs font-medium"
-        >
-          <option value="todas">Todas las carreras</option>
-          {carrerasDisponibles.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-2xl">
+          <div className="space-y-1">
+            <label
+              htmlFor={`${idPrefix}-carrera`}
+              className="block text-xs font-semibold text-slate-600 dark:text-slate-400"
+            >
+              Carrera
+            </label>
+            <select
+              id={`${idPrefix}-carrera`}
+              value={carreraFilter}
+              onChange={(e) => {
+                setCarreraFilter(e.target.value);
+                setAnioFilter('todos');
+                setMesFilter('todos');
+              }}
+              className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121c30] text-xs font-medium"
+            >
+              <option value="todas">Todas las carreras</option>
+              {carrerasDisponibles.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor={`${idPrefix}-anio`}
+              className="block text-xs font-semibold text-slate-600 dark:text-slate-400"
+            >
+              Año
+            </label>
+            <select
+              id={`${idPrefix}-anio`}
+              value={effectiveAnioFilter}
+              onChange={(e) => {
+                setAnioFilter(e.target.value);
+                setMesFilter('todos');
+              }}
+              className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121c30] text-xs font-medium"
+            >
+              <option value="todos">Todos los años</option>
+              {aniosDisponibles.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {activeCourseExtraFilters > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setCourseSearch('');
+                setMesFilter('todos');
+                setEstadoCursoFilter('todos');
+              }}
+              className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-[#162642] dark:hover:text-[#d9bb73] cursor-pointer"
+            >
+              Limpiar filtros
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowCourseExtraFilter((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+              showCourseExtraFilter || activeCourseExtraFilters > 0
+                ? 'bg-[#162642] border-[#162642] text-white'
+                : 'bg-white dark:bg-[#121c30] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Filtrar{activeCourseExtraFilters > 0 ? ` (${activeCourseExtraFilters})` : ''}</span>
+          </button>
+        </div>
       </div>
-      <div className="space-y-1">
-        <label
-          htmlFor={`${idPrefix}-anio`}
-          className="block text-xs font-semibold text-slate-600 dark:text-slate-400"
-        >
-          Año
-        </label>
-        <select
-          id={`${idPrefix}-anio`}
-          value={effectiveAnioFilter}
-          onChange={(e) => setAnioFilter(e.target.value)}
-          className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121c30] text-xs font-medium"
-        >
-          <option value="todos">Todos los años</option>
-          {aniosDisponibles.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-      </div>
+
+      {showCourseExtraFilter && (
+        <div className="border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl p-4 bg-[#f6f3ec]/60 dark:bg-[#121c30] grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="space-y-1">
+            <label
+              htmlFor={`${idPrefix}-search`}
+              className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+            >
+              Buscar
+            </label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id={`${idPrefix}-search`}
+                type="text"
+                value={courseSearch}
+                onChange={(e) => setCourseSearch(e.target.value)}
+                placeholder="Código o materia"
+                className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+              />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor={`${idPrefix}-mes`}
+              className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+            >
+              Mes
+            </label>
+            <select
+              id={`${idPrefix}-mes`}
+              value={effectiveMesFilter}
+              onChange={(e) => setMesFilter(e.target.value)}
+              className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+            >
+              <option value="todos">Todos</option>
+              {mesesDisponibles.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor={`${idPrefix}-estado`}
+              className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+            >
+              Estado
+            </label>
+            <select
+              id={`${idPrefix}-estado`}
+              value={estadoCursoFilter}
+              onChange={(e) => setEstadoCursoFilter(e.target.value)}
+              className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+            >
+              <option value="todos">Todos</option>
+              <option value="no_iniciado">No iniciado</option>
+              <option value="en_curso">En curso</option>
+              <option value="concluido">Concluido</option>
+            </select>
+          </div>
+        </div>
+      )}
     </div>
   );
 
@@ -526,6 +698,25 @@ export function DocenteViews({
       setTimeout(() => setNotice(null), 4500);
     };
 
+    const activeStudentFilters =
+      (studentSearch.trim() ? 1 : 0) + (studentEstadoFilter !== 'todos' ? 1 : 0);
+
+    const visibleCourseRegistros = courseRegistros.filter((reg) => {
+      const term = studentSearch.trim().toLowerCase();
+      if (term && !reg.estudianteNombre.toLowerCase().includes(term)) return false;
+      if (studentEstadoFilter !== 'todos') {
+        const isRetirado = reg.estadoDocente === 'retirado' || reg.estado === 'retirado';
+        const row = drafts[reg.id] || getEmptyRow();
+        const detalleCalc = buildDetalleFromDraft(row, activeEsquema);
+        const resumen = isRetirado
+          ? { primerExamen: null, practicos: null, examenFinal: null, notaFinal: null }
+          : calcularResumenNotas(detalleCalc, activeEsquema);
+        const autoEstado = getAutoEstadoFromNota(resumen.notaFinal, isRetirado);
+        if (autoEstado !== studentEstadoFilter) return false;
+      }
+      return true;
+    });
+
     const activeStatusMeta = activeCourse ? CURSO_STATUS_BADGE[activeCourse.estadoCurso] : null;
 
     return (
@@ -553,6 +744,7 @@ export function DocenteViews({
                 onChange={(e) => {
                   setCarreraFilter(e.target.value);
                   setAnioFilter('todos');
+                  setMesFilter('todos');
                   setNotice(null);
                 }}
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121c30] text-xs font-medium"
@@ -575,6 +767,7 @@ export function DocenteViews({
                 value={effectiveAnioFilter}
                 onChange={(e) => {
                   setAnioFilter(e.target.value);
+                  setMesFilter('todos');
                   setNotice(null);
                 }}
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121c30] text-xs font-medium"
@@ -601,10 +794,10 @@ export function DocenteViews({
                 }}
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#121c30] text-xs font-medium"
               >
-                {filteredCourses.length === 0 ? (
+                {coursesByCareerYear.length === 0 ? (
                   <option value="">Sin materias</option>
                 ) : (
-                  filteredCourses.map((c) => (
+                  coursesByCareerYear.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.codigo} — {c.nombre} ({c.mes})
                     </option>
@@ -626,20 +819,90 @@ export function DocenteViews({
 
         {activeStatusMeta && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className={`inline-flex items-center gap-1.5 font-semibold px-2.5 py-1 rounded border ${activeStatusMeta.className}`}>
-              <span className={`w-2 h-2 rounded-full ${activeStatusMeta.dotClass}`} />
-              Estado de la materia: {activeStatusMeta.label}
-            </span>
-            {isLocked ? (
-              <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-medium">
-                <Lock className="w-3.5 h-3.5" />
-                Notas publicadas y bloqueadas
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={`inline-flex items-center gap-1.5 font-semibold px-2.5 py-1 rounded border ${activeStatusMeta.className}`}>
+                <span className={`w-2 h-2 rounded-full ${activeStatusMeta.dotClass}`} />
+                Estado de la materia: {activeStatusMeta.label}
               </span>
-            ) : (
-              <span className="text-slate-500 dark:text-slate-400">
-                Usa <strong>+</strong> / <strong>-</strong> en cada columna para añadir o quitar cuadros de nota.
-              </span>
-            )}
+              {isLocked ? (
+                <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-medium">
+                  <Lock className="w-3.5 h-3.5" />
+                  Notas publicadas y bloqueadas
+                </span>
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">
+                  Usa <strong>+</strong> / <strong>-</strong> en cada columna para añadir o quitar cuadros de nota.
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 print:hidden">
+              {activeStudentFilters > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudentSearch('');
+                    setStudentEstadoFilter('todos');
+                  }}
+                  className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-[#162642] dark:hover:text-[#d9bb73] cursor-pointer"
+                >
+                  Limpiar filtros
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowStudentFilter((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                  showStudentFilter || activeStudentFilters > 0
+                    ? 'bg-[#162642] border-[#162642] text-white'
+                    : 'bg-white dark:bg-[#121c30] border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Filtrar{activeStudentFilters > 0 ? ` (${activeStudentFilters})` : ''}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showStudentFilter && (
+          <div className="mb-4 border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl p-4 bg-[#f6f3ec]/60 dark:bg-[#121c30] grid grid-cols-1 sm:grid-cols-3 gap-3 print:hidden">
+            <div className="space-y-1 sm:col-span-2">
+              <label htmlFor="doc-student-search" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                Buscar estudiante
+              </label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="doc-student-search"
+                  type="text"
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder="Nombre del estudiante"
+                  className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="doc-student-estado" className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                Estado del estudiante
+              </label>
+              <select
+                id="doc-student-estado"
+                value={studentEstadoFilter}
+                onChange={(e) => setStudentEstadoFilter(e.target.value)}
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-xs"
+              >
+                <option value="todos">Todos</option>
+                <option value="en_curso">En curso</option>
+                <option value="aprobado">Aprobado</option>
+                <option value="reprobado">Reprobado</option>
+                <option value="retirado">Retirado</option>
+              </select>
+            </div>
+            <div className="sm:col-span-3 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              Mostrando {visibleCourseRegistros.length} de {courseRegistros.length} estudiantes. Guardar y Publicar siempre incluyen a toda la lista del curso.
+            </div>
           </div>
         )}
 
@@ -765,14 +1028,16 @@ export function DocenteViews({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48] text-sm">
-              {courseRegistros.length === 0 ? (
+              {visibleCourseRegistros.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-500 dark:text-slate-400">
-                    No hay estudiantes inscritos en esta materia todavía.
+                    {courseRegistros.length === 0
+                      ? 'No hay estudiantes inscritos en esta materia todavía.'
+                      : 'No hay estudiantes que coincidan con los filtros seleccionados.'}
                   </td>
                 </tr>
               ) : (
-                courseRegistros.map((reg) => {
+                visibleCourseRegistros.map((reg) => {
                   const isRetirado =
                     reg.estadoDocente === 'retirado' || reg.estado === 'retirado';
                   const rowDisabled = isRetirado || isLocked;
