@@ -113,7 +113,7 @@ service cloud.firestore {
       return cat is map
         && cat.keys().hasAll(['carreras', 'anios', 'meses', 'docentes', 'horarios', 'materias'])
         && cat.keys().hasOnly(['carreras', 'anios', 'meses', 'docentes', 'horarios', 'materias'])
-        && isBoundedStringList(cat.carreras, 100)
+        && isBoundedStringList(cat.carreras, 1000)
         && isBoundedStringList(cat.anios, 30)
         && isBoundedStringList(cat.meses, 30)
         && isBoundedStringList(cat.docentes, 200)
@@ -165,7 +165,7 @@ service cloud.firestore {
         && isValidString(data.email, 0, 160)
         && isValidString(data.codigo, 0, 40)
         && isValidString(data.carrera, 0, 140)
-        && (!('carreras' in data) || isBoundedStringList(data.carreras, 30))
+        && (!('carreras' in data) || isBoundedStringList(data.carreras, 1000))
         && isOptionalString(data, 'anio', 40)
         && data.role in ['alumno', 'docente', 'gestor']
         && isValidString(data.telefono, 0, 40)

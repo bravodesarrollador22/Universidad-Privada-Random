@@ -1659,38 +1659,41 @@ export function GestorViews({
             addPlaceholder="Nueva carrera o facultad"
           />
 
-          {uRole === UserRole.ALUMNO && state.catalogs.carreras.length > 1 && (
-            <div className="pt-1 space-y-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Carreras adicionales del alumno (si estudia o cursó más de una)
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                {state.catalogs.carreras
-                  .filter((c) => c !== uCarrera)
-                  .map((carrera) => {
-                    const selected = uCarrerasExtra.includes(carrera);
-                    return (
-                      <button
-                        key={carrera}
-                        type="button"
-                        onClick={() =>
-                          selected
-                            ? setUCarrerasExtra((prev) => prev.filter((item) => item !== carrera))
-                            : handleAddExtraCarrera(carrera)
-                        }
-                        className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-[#162642] border-[#162642] text-white'
-                            : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {selected ? `✓ ${carrera}` : `+ ${carrera}`}
-                      </button>
-                    );
-                  })}
+          {(uRole === UserRole.ALUMNO || uRole === UserRole.DOCENTE) &&
+            state.catalogs.carreras.length > 1 && (
+              <div className="pt-1 space-y-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  {uRole === UserRole.DOCENTE
+                    ? 'Carreras adicionales del docente (sin límite)'
+                    : 'Carreras adicionales del alumno (si estudia o cursó más de una)'}
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {state.catalogs.carreras
+                    .filter((c) => c !== uCarrera)
+                    .map((carrera) => {
+                      const selected = uCarrerasExtra.includes(carrera);
+                      return (
+                        <button
+                          key={carrera}
+                          type="button"
+                          onClick={() =>
+                            selected
+                              ? setUCarrerasExtra((prev) => prev.filter((item) => item !== carrera))
+                              : handleAddExtraCarrera(carrera)
+                          }
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[#162642] border-[#162642] text-white'
+                              : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {selected ? `✓ ${carrera}` : `+ ${carrera}`}
+                        </button>
+                      );
+                    })}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
           <div className="flex justify-end pt-2">
             <button
@@ -2014,41 +2017,44 @@ export function GestorViews({
                   onRemoveOption={(val) => onRemoveCatalogOption('carreras', val)}
                 />
 
-                {editingUser.role === UserRole.ALUMNO && state.catalogs.carreras.length > 1 && (
-                  <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Carreras adicionales
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      {state.catalogs.carreras
-                        .filter((c) => c !== editingUser.carrera)
-                        .map((carrera) => {
-                          const selected = editingUser.carrerasExtra.includes(carrera);
-                          return (
-                            <button
-                              key={carrera}
-                              type="button"
-                              onClick={() =>
-                                setEditingUser({
-                                  ...editingUser,
-                                  carrerasExtra: selected
-                                    ? editingUser.carrerasExtra.filter((c) => c !== carrera)
-                                    : [...editingUser.carrerasExtra, carrera],
-                                })
-                              }
-                              className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
-                                selected
-                                  ? 'bg-[#162642] border-[#162642] text-white'
-                                  : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                              }`}
-                            >
-                              {selected ? `✓ ${carrera}` : `+ ${carrera}`}
-                            </button>
-                          );
-                        })}
+                {(editingUser.role === UserRole.ALUMNO || editingUser.role === UserRole.DOCENTE) &&
+                  state.catalogs.carreras.length > 1 && (
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        {editingUser.role === UserRole.DOCENTE
+                          ? 'Carreras adicionales del docente (sin límite)'
+                          : 'Carreras adicionales'}
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {state.catalogs.carreras
+                          .filter((c) => c !== editingUser.carrera)
+                          .map((carrera) => {
+                            const selected = editingUser.carrerasExtra.includes(carrera);
+                            return (
+                              <button
+                                key={carrera}
+                                type="button"
+                                onClick={() =>
+                                  setEditingUser({
+                                    ...editingUser,
+                                    carrerasExtra: selected
+                                      ? editingUser.carrerasExtra.filter((c) => c !== carrera)
+                                      : [...editingUser.carrerasExtra, carrera],
+                                  })
+                                }
+                                className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                                  selected
+                                    ? 'bg-[#162642] border-[#162642] text-white'
+                                    : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                {selected ? `✓ ${carrera}` : `+ ${carrera}`}
+                              </button>
+                            );
+                          })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
                 <div className="flex justify-end gap-2 pt-2 border-t border-[#e4dccb] dark:border-[#1e2d48]">
                   <button
