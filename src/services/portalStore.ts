@@ -175,7 +175,7 @@ function normalizeCatalogs(raw: unknown, fallback: PortalCatalogs): PortalCatalo
     : fallback.materias;
 
   return {
-    carreras: strList(obj.carreras, fallback.carreras, 100),
+    carreras: strList(obj.carreras, fallback.carreras, 1000),
     anios: strList(obj.anios, fallback.anios, 30),
     meses: strList(obj.meses, fallback.meses, 30),
     docentes: strList(obj.docentes, fallback.docentes, 200),
@@ -245,7 +245,7 @@ function serializeUser(u: PortalUser) {
     payload.carreras = u.carreras
       .map((c) => String(c || '').trim().slice(0, 140))
       .filter(Boolean)
-      .slice(0, 30);
+      .slice(0, 1000);
   }
   if (typeof u.anio === 'string' && u.anio.trim()) {
     payload.anio = u.anio.trim().slice(0, 40);
@@ -364,7 +364,7 @@ function serializeConfigDoc(config: PortalConfig, catalogs: PortalCatalogs) {
         .slice(0, 200) || 'Los Cursos Se habilitaran Proximamente',
     cicloActivo: String(config.cicloActivo || '2026').trim().slice(0, 40) || '2026',
     catalogs: {
-      carreras: catalogs.carreras.map((v) => String(v).trim().slice(0, 140)).filter(Boolean).slice(0, 100),
+      carreras: catalogs.carreras.map((v) => String(v).trim().slice(0, 140)).filter(Boolean).slice(0, 1000),
       anios: catalogs.anios.map((v) => String(v).trim().slice(0, 40)).filter(Boolean).slice(0, 30),
       meses: catalogs.meses.map((v) => String(v).trim().slice(0, 40)).filter(Boolean).slice(0, 30),
       docentes: catalogs.docentes.map((v) => String(v).trim().slice(0, 140)).filter(Boolean).slice(0, 200),
@@ -727,15 +727,15 @@ export async function bootstrapCloudSync(local: PortalState): Promise<PortalStat
       await Promise.all([
         getDoc(doc(db, 'uprMeta', 'state')),
         getDoc(doc(db, 'uprConfig', 'main')),
-        getDocs(query(collection(db, 'uprUsers'), where('role', 'in', VALID_USER_ROLES), limit(200))),
+        getDocs(query(collection(db, 'uprUsers'), where('role', 'in', VALID_USER_ROLES), limit(500))),
         getDocs(
           query(collection(db, 'uprNoticias'), where('publicado', 'in', VALID_NOTICIA_PUB), limit(200)),
         ),
         getDocs(
-          query(collection(db, 'uprCursos'), where('estadoCurso', 'in', VALID_CURSO_STATUS), limit(200)),
+          query(collection(db, 'uprCursos'), where('estadoCurso', 'in', VALID_CURSO_STATUS), limit(500)),
         ),
         getDocs(
-          query(collection(db, 'uprRegistros'), where('estado', 'in', VALID_REGISTRO_STATUS), limit(300)),
+          query(collection(db, 'uprRegistros'), where('estado', 'in', VALID_REGISTRO_STATUS), limit(500)),
         ),
         getDocs(
           query(collection(db, 'uprSolicitudes'), where('estado', 'in', VALID_SOLICITUD_STATUS), limit(200)),
@@ -826,6 +826,14 @@ export async function bootstrapCloudSync(local: PortalState): Promise<PortalStat
   }
 }
 
+export async function fetchLatestUsersFromCloud(): Promise<PortalUser[]> {
+  if (!auth.currentUser) return [];
+  const snap = await getDocs(
+    query(collection(db, 'uprUsers'), where('role', 'in', VALID_USER_ROLES), limit(500)),
+  );
+  return snap.docs.map((d) => deserializeUser(d.id, d.data()));
+}
+
 // ------------------------------------------------------------------
 // Real-Time Cloud Subscription (keeps all devices/browsers/tabs live)
 // ------------------------------------------------------------------
@@ -877,7 +885,7 @@ export function subscribeToPortalCloud(
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'uprUsers'), where('role', 'in', VALID_USER_ROLES), limit(200)),
+      query(collection(db, 'uprUsers'), where('role', 'in', VALID_USER_ROLES), limit(500)),
       (snap) => {
         onSynced?.();
         if (snap.empty) return;
@@ -891,7 +899,7 @@ export function subscribeToPortalCloud(
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'uprCursos'), where('estadoCurso', 'in', VALID_CURSO_STATUS), limit(200)),
+      query(collection(db, 'uprCursos'), where('estadoCurso', 'in', VALID_CURSO_STATUS), limit(500)),
       (snap) => {
         onSynced?.();
         if (snap.empty && !hasEverSyncedCloud()) return;
@@ -919,7 +927,7 @@ export function subscribeToPortalCloud(
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'uprRegistros'), where('estado', 'in', VALID_REGISTRO_STATUS), limit(300)),
+      query(collection(db, 'uprRegistros'), where('estado', 'in', VALID_REGISTRO_STATUS), limit(500)),
       (snap) => {
         onSynced?.();
         if (snap.empty && !hasEverSyncedCloud()) return;

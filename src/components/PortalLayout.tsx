@@ -233,28 +233,43 @@ export function PortalLayout({
           </button>
 
           <div className="flex items-center gap-3 min-w-0 mr-2 sm:mr-6">
-            {cloudSyncEmail && (cloudSyncStatus === 'synced' || cloudSyncStatus === 'syncing') && (
-              <div
-                className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-700 dark:text-emerald-400 min-w-0"
-                title={
-                  cloudSyncStatus === 'synced'
-                    ? `Sincronizado con ${cloudSyncEmail}`
-                    : `Sincronizando con ${cloudSyncEmail}`
-                }
-              >
-                {cloudSyncStatus === 'syncing' ? (
-                  <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span className="shrink-0">
-                  {cloudSyncStatus === 'syncing' ? 'Sincronizando' : 'Sincronizado'}
-                </span>
-                <span className="hidden sm:inline text-slate-500 dark:text-slate-400 font-normal truncate max-w-[200px]">
-                  · {cloudSyncEmail}
-                </span>
-              </div>
-            )}
+            {cloudSyncEmail &&
+              (cloudSyncStatus === 'synced' ||
+                cloudSyncStatus === 'syncing' ||
+                cloudSyncStatus === 'error') && (
+                <div
+                  className={`flex items-center gap-1.5 text-[12px] font-medium min-w-0 ${
+                    cloudSyncStatus === 'error'
+                      ? 'text-red-700 dark:text-red-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                  title={
+                    cloudSyncStatus === 'synced'
+                      ? `Sincronizado con ${cloudSyncEmail}`
+                      : cloudSyncStatus === 'syncing'
+                        ? `Sincronizando con ${cloudSyncEmail}`
+                        : `Error al sincronizar con ${cloudSyncEmail}`
+                  }
+                >
+                  {cloudSyncStatus === 'syncing' ? (
+                    <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                  ) : cloudSyncStatus === 'error' ? (
+                    <X className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="shrink-0">
+                    {cloudSyncStatus === 'syncing'
+                      ? 'Sincronizando'
+                      : cloudSyncStatus === 'error'
+                        ? 'Error al sincronizar'
+                        : 'Sincronizado'}
+                  </span>
+                  <span className="hidden sm:inline text-slate-500 dark:text-slate-400 font-normal truncate max-w-[200px]">
+                    · {cloudSyncEmail}
+                  </span>
+                </div>
+              )}
 
             <button
               type="button"

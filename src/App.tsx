@@ -23,6 +23,7 @@ import {
   deleteCursoFromCloud,
   deleteNoticiaFromCloud,
   deleteUserFromCloud,
+  fetchLatestUsersFromCloud,
   getSavedSessionUserId,
   getSavedTheme,
   loadPortalState,
@@ -263,18 +264,14 @@ function PortalApp() {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  const handleVerifyCredentials = async (
+  const matchUserCredentials = async (
+    users: PortalUser[],
     role: UserRole,
     usuarioInput: string,
     password: string,
-  ): Promise<{ error: string | null; user?: PortalUser; needsGoogle?: boolean }> => {
-    const currentState = stateRef.current || state;
-    if (!currentState) {
-      return { error: 'El portal aún está cargando. Intenta en un segundo.' };
-    }
+  ): Promise<{ error: string | null; user?: PortalUser }> => {
     const normalized = usuarioInput.trim().toLowerCase();
-
-    const matched = currentState.users.find(
+    const matched = users.find(
       (u) =>
         u.usuario.toLowerCase() === normalized ||
         u.codigo.toLowerCase() === normalized ||
@@ -304,46 +301,142 @@ function PortalApp() {
       }
     }
 
-    // If a verified Google account is already connected in this browser, enter immediately
-    if (googleUserRef.current?.emailVerified) {
-      setCurrentUser(matched);
-      saveSessionUserId(matched.id);
-      setActiveTab('inicio');
-      setSelectedRegistroId(null);
-      return { error: null, user: matched, needsGoogle: false };
-    }
-
-    // Otherwise stay on the login screen and ask for Google (Step 2) before entering
-    return { error: null, user: matched, needsGoogle: true };
+    return { error: null, user: matched };
   };
 
-  const handleCompleteGoogleStep = async (verifiedUser: PortalUser): Promise<string | null> => {
+  const handleVerifyCredentials = async (
+    role: UserRole,
+    usuarioInput: string,
+    password: string,
+  ): Promise<{
+    error: string | null;
+    user?: PortalUser;
+    needsGoogle?: boolean;
+    needsCloudCheck?: boolean;
+  }> => {
+    const currentState = stateRef.current || state;
+    if (!currentState) {
+      return { error: 'El portal aún está cargando. Intenta en un segundo.' };
+    }
+
+    const googleReady = Boolean(googleUserRef.current?.emailVerified && auth.currentUser);
+    const localCheck = await matchUserCredentials(
+      currentState.users,
+      role,
+      usuarioInput,
+      password,
+    );
+
+    // If a verified Google account is already connected, validate against latest Firestore users before failing
+    if (googleReady) {
+      if (!localCheck.error && localCheck.user) {
+        setCurrentUser(localCheck.user);
+        saveSessionUserId(localCheck.user.id);
+        setActiveTab('inicio');
+        setSelectedRegistroId(null);
+        return { error: null, user: localCheck.user, needsGoogle: false };
+      }
+
+      try {
+        const cloudUsers = await fetchLatestUsersFromCloud();
+        if (cloudUsers.length > 0) {
+          persistState((prev) => ({ ...prev, users: cloudUsers }));
+          const cloudCheck = await matchUserCredentials(cloudUsers, role, usuarioInput, password);
+          if (!cloudCheck.error && cloudCheck.user) {
+            setCurrentUser(cloudCheck.user);
+            saveSessionUserId(cloudCheck.user.id);
+            setActiveTab('inicio');
+            setSelectedRegistroId(null);
+            return { error: null, user: cloudCheck.user, needsGoogle: false };
+          }
+          return { error: cloudCheck.error };
+        }
+      } catch (err) {
+        console.warn('No se pudo verificar usuarios en la nube:', err);
+      }
+
+      return { error: localCheck.error };
+    }
+
+    // Google is NOT connected yet in this browser:
+    // If found locally and password matches -> advance to Step 2 with user preview.
+    if (!localCheck.error && localCheck.user) {
+      return { error: null, user: localCheck.user, needsGoogle: true, needsCloudCheck: false };
+    }
+
+    // If NOT found locally (or password differs because it was updated on another device),
+    // do NOT reject yet! Advance to Step 2 so Google connects and verifies against Firestore.
+    return { error: null, needsGoogle: true, needsCloudCheck: true };
+  };
+
+  const handleCompleteGoogleStep = async (
+    credentials: { role: UserRole; usuario: string; password: string },
+    verifiedLocalUser?: PortalUser,
+  ): Promise<{ error: string | null; resetToCredentials?: boolean }> => {
     setUnauthorizedDomain(false);
     setGoogleLoading(true);
     try {
       const resolved = await signInWithGooglePopup();
       if (!resolved.emailVerified) {
-        return 'Tu cuenta de Google debe tener el correo verificado para sincronizar.';
+        return {
+          error: 'Tu cuenta de Google debe tener el correo verificado para sincronizar.',
+        };
       }
 
-      const synced = await activateCloudSync(resolved, stateRef.current || state!);
-      const refreshedUser =
-        synced?.users.find((u) => u.id === verifiedUser.id) || verifiedUser;
+      const base = stateRef.current || state;
+      if (!base) {
+        return { error: 'El portal aún está cargando. Intenta nuevamente.' };
+      }
 
-      setCurrentUser(refreshedUser);
-      saveSessionUserId(refreshedUser.id);
+      const synced = await activateCloudSync(resolved, base);
+      if (!synced) {
+        return {
+          error:
+            'No se pudo sincronizar la base de datos en línea. Revisa tu conexión e intenta nuevamente.',
+        };
+      }
+
+      // Always verify credentials against the freshly synced Firestore database
+      const cloudCheck = await matchUserCredentials(
+        synced.users,
+        credentials.role,
+        credentials.usuario,
+        credentials.password,
+      );
+
+      if (cloudCheck.error || !cloudCheck.user) {
+        // Fallback only if local user matched before sync AND cloud didn't have custom data yet
+        const finalUser =
+          verifiedLocalUser && synced.users.some((u) => u.id === verifiedLocalUser.id)
+            ? null
+            : verifiedLocalUser;
+        if (!finalUser) {
+          return {
+            error: cloudCheck.error || 'Usuario o contraseña incorrectos en la base de datos.',
+            resetToCredentials: true,
+          };
+        }
+        setCurrentUser(finalUser);
+        saveSessionUserId(finalUser.id);
+        setActiveTab('inicio');
+        setSelectedRegistroId(null);
+        return { error: null };
+      }
+
+      setCurrentUser(cloudCheck.user);
+      saveSessionUserId(cloudCheck.user.id);
       setActiveTab('inicio');
       setSelectedRegistroId(null);
-      return null;
+      return { error: null };
     } catch (error) {
       if (isUnauthorizedDomainError(error)) {
         setUnauthorizedDomain(true);
-        return null;
+        return { error: null };
       }
       if (isPopupClosedError(error)) {
-        return null;
+        return { error: null };
       }
-      return 'No se pudo conectar con Google. Intenta nuevamente.';
+      return { error: 'No se pudo conectar con Google. Intenta nuevamente.' };
     } finally {
       setGoogleLoading(false);
     }

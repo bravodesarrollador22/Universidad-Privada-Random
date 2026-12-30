@@ -22,8 +22,16 @@ interface LoginViewProps {
     role: UserRole,
     usuario: string,
     password: string,
-  ) => Promise<{ error: string | null; user?: PortalUser; needsGoogle?: boolean }>;
-  onCompleteGoogleStep: (verifiedUser: PortalUser) => Promise<string | null>;
+  ) => Promise<{
+    error: string | null;
+    user?: PortalUser;
+    needsGoogle?: boolean;
+    needsCloudCheck?: boolean;
+  }>;
+  onCompleteGoogleStep: (
+    credentials: { role: UserRole; usuario: string; password: string },
+    verifiedLocalUser?: PortalUser,
+  ) => Promise<{ error: string | null; resetToCredentials?: boolean }>;
   googleLoading: boolean;
   unauthorizedDomain: boolean;
   onDismissUnauthorizedDomain: () => void;
@@ -100,7 +108,11 @@ export function LoginView({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [logoError, setLogoError] = useState(false);
-  const [pendingUser, setPendingUser] = useState<PortalUser | null>(null);
+  const [pendingStep, setPendingStep] = useState<{
+    credentials: { role: UserRole; usuario: string; password: string };
+    localUser?: PortalUser;
+    needsCloudCheck: boolean;
+  } | null>(null);
 
   const activeRoleMeta = ROLE_OPTIONS.find((item) => item.role === selectedRole) || ROLE_OPTIONS[0];
 
@@ -113,11 +125,16 @@ export function LoginView({
     }
     setLoading(true);
     try {
-      const result = await onVerifyCredentials(selectedRole, usuario.trim(), password);
+      const cleanedUsuario = usuario.trim();
+      const result = await onVerifyCredentials(selectedRole, cleanedUsuario, password);
       if (result.error) {
         setError(result.error);
-      } else if (result.needsGoogle && result.user) {
-        setPendingUser(result.user);
+      } else if (result.needsGoogle) {
+        setPendingStep({
+          credentials: { role: selectedRole, usuario: cleanedUsuario, password },
+          localUser: result.user,
+          needsCloudCheck: Boolean(result.needsCloudCheck),
+        });
       }
     } finally {
       setLoading(false);
@@ -125,16 +142,19 @@ export function LoginView({
   };
 
   const handleGoogleStep = async () => {
-    if (!pendingUser) return;
+    if (!pendingStep) return;
     setError(null);
-    const errMsg = await onCompleteGoogleStep(pendingUser);
-    if (errMsg) {
-      setError(errMsg);
+    const outcome = await onCompleteGoogleStep(pendingStep.credentials, pendingStep.localUser);
+    if (outcome.resetToCredentials) {
+      setPendingStep(null);
+    }
+    if (outcome.error) {
+      setError(outcome.error);
     }
   };
 
   const handleBackToCredentials = () => {
-    setPendingUser(null);
+    setPendingStep(null);
     setError(null);
     onDismissUnauthorizedDomain();
   };
@@ -203,7 +223,7 @@ export function LoginView({
               </p>
             </div>
 
-            {!pendingUser ? (
+            {!pendingStep ? (
               <>
                 {/* STEP 1: Role selector + Username & Password ONLY */}
                 <div
@@ -327,11 +347,14 @@ export function LoginView({
                   <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                   <div className="min-w-0 text-xs">
                     <p className="font-semibold text-emerald-900 dark:text-emerald-200 truncate">
-                      {pendingUser.nombre} · {getRoleLabel(pendingUser.role)}
+                      {pendingStep.localUser
+                        ? `${pendingStep.localUser.nombre} · ${getRoleLabel(pendingStep.localUser.role)}`
+                        : `${pendingStep.credentials.usuario} · ${getRoleLabel(pendingStep.credentials.role)}`}
                     </p>
                     <p className="text-emerald-800/85 dark:text-emerald-300/85 mt-0.5">
-                      Usuario verificado. Ahora conecta tu cuenta de Google para sincronizar tus
-                      datos en la nube e ingresar al portal.
+                      {pendingStep.needsCloudCheck
+                        ? 'Conecta tu cuenta de Google para verificar tu usuario y cargar los datos actualizados desde la nube.'
+                        : 'Usuario verificado. Ahora conecta tu cuenta de Google para sincronizar tus datos en la nube e ingresar al portal.'}
                     </p>
                   </div>
                 </div>
