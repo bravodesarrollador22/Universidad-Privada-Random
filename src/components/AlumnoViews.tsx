@@ -12,6 +12,7 @@ import {
   SCORE_LIMITS,
   calcularResumenNotas,
   normalizeDetalleArray,
+  sortByAcademicYear,
 } from '../types';
 
 interface AlumnoViewsProps {
@@ -86,7 +87,7 @@ export function AlumnoViews({
     [state.noticias],
   );
   const publishedCursos = useMemo(
-    () => state.cursos.filter((c) => c.publicado),
+    () => sortByAcademicYear(state.cursos.filter((c) => c.publicado)),
     [state.cursos],
   );
   const myRegistros = useMemo(() => {
@@ -105,7 +106,7 @@ export function AlumnoViews({
         }
       }
     }
-    return Array.from(byCourse.values());
+    return sortByAcademicYear(Array.from(byCourse.values()));
   }, [state.registros, user.id]);
 
   const carrerasEnMisRegistros = useMemo(

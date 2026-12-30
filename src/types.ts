@@ -167,6 +167,33 @@ export const UPR_LOGO_PATH =
 export const ACADEMIC_YEARS = ['1er Año', '2do Año', '3er Año', '4to Año', '5to Año'];
 export const DEFAULT_HORARIO = 'Lunes a Viernes todo el día';
 
+export function getAcademicYearOrder(anio: string): number {
+  const lower = (anio || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  const idx = ACADEMIC_YEARS.findIndex(
+    (y) =>
+      y
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim() === lower,
+  );
+  if (idx !== -1) return idx;
+  const match = lower.match(/^(\d+)/);
+  if (match) return Math.max(0, Number(match[1]) - 1);
+  if (!lower || lower === 'por asignar') return 999;
+  return 500;
+}
+
+export function sortByAcademicYear<T extends { anio: string }>(items: T[]): T[] {
+  return [...items]
+    .reverse()
+    .sort((a, b) => getAcademicYearOrder(a.anio) - getAcademicYearOrder(b.anio));
+}
+
 export function clampScore(value: number, max: number): number {
   if (!Number.isFinite(value) || value < 0) return 0;
   if (value > max) return max;

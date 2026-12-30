@@ -27,6 +27,7 @@ import {
   calcularResumenNotas,
   clampScore,
   getAutoEstadoFromNota,
+  sortByAcademicYear,
 } from '../types';
 
 interface DocenteViewsProps {
@@ -124,7 +125,10 @@ export function DocenteViews({
     [state.cursos, user.nombre],
   );
 
-  const displayCourses = myCourses.length > 0 ? myCourses : state.cursos;
+  const displayCourses = useMemo(
+    () => sortByAcademicYear(myCourses.length > 0 ? myCourses : state.cursos),
+    [myCourses, state.cursos],
+  );
 
   const [carreraFilter, setCarreraFilter] = useState<string>('todas');
   const [anioFilter, setAnioFilter] = useState<string>('todos');
