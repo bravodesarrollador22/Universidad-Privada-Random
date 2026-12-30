@@ -462,16 +462,18 @@ function PortalApp() {
     updated: Pick<PortalUser, 'nombre' | 'carrera' | 'telefono' | 'avatarStyle' | 'avatarColor'>,
   ) => {
     if (!currentUser) return;
+    const latestUser =
+      stateRef.current?.users.find((u) => u.id === currentUser.id) || currentUser;
     const nextUser: PortalUser =
-      currentUser.role === UserRole.ALUMNO
+      latestUser.role === UserRole.ALUMNO
         ? {
-            ...currentUser,
+            ...latestUser,
             nombre: updated.nombre,
             telefono: updated.telefono,
             avatarStyle: updated.avatarStyle,
             avatarColor: updated.avatarColor,
           }
-        : { ...currentUser, ...updated };
+        : { ...latestUser, ...updated };
     setCurrentUser(nextUser);
     persistState((prev) => ({
       ...prev,
@@ -488,8 +490,9 @@ function PortalApp() {
 
   const handleEnrollCourse = (curso: Curso) => {
     if (!currentUser || !stateRef.current) return;
-    if (!isCareerAssignedToUser(currentUser, curso.carrera)) return;
     const current = stateRef.current;
+    const latestUser = current.users.find((u) => u.id === currentUser.id) || currentUser;
+    if (!isCareerAssignedToUser(latestUser, curso.carrera)) return;
     const alreadyActive = current.registros.some(
       (r) =>
         r.userId === currentUser.id &&
@@ -1071,10 +1074,12 @@ function PortalApp() {
     );
   }
 
+  const activeUser = state.users.find((u) => u.id === currentUser.id) || currentUser;
+
   return (
     <>
       <PortalLayout
-        user={currentUser}
+        user={activeUser}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onOpenProfile={() => setProfileOpen(true)}
@@ -1084,10 +1089,10 @@ function PortalApp() {
         cloudSyncEmail={googleUser?.email || null}
         cloudSyncStatus={cloudSyncStatus}
       >
-        {currentUser.role === UserRole.ALUMNO && (
+        {activeUser.role === UserRole.ALUMNO && (
           <AlumnoViews
             tab={activeTab as AlumnoTab}
-            user={currentUser}
+            user={activeUser}
             state={state}
             selectedRegistroId={selectedRegistroId}
             onSelectRegistroForNotas={handleSelectRegistroForNotas}
@@ -1095,10 +1100,10 @@ function PortalApp() {
             onWithdrawCourse={handleWithdrawCourse}
           />
         )}
-        {currentUser.role === UserRole.DOCENTE && (
+        {activeUser.role === UserRole.DOCENTE && (
           <DocenteViews
             tab={activeTab as DocenteTab}
-            user={currentUser}
+            user={activeUser}
             state={state}
             onUpdateCourseEsquema={handleUpdateCourseEsquema}
             onSaveCourseGrades={handleSaveCourseGrades}
@@ -1130,7 +1135,7 @@ function PortalApp() {
 
       {profileOpen && (
         <ProfileModal
-          user={currentUser}
+          user={activeUser}
           onClose={() => setProfileOpen(false)}
           onSave={handleSaveProfile}
         />

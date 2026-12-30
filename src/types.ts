@@ -194,7 +194,7 @@ export function sortByAcademicYear<T extends { anio: string }>(items: T[]): T[] 
     .sort((a, b) => getAcademicYearOrder(a.anio) - getAcademicYearOrder(b.anio));
 }
 
-function normalizeCareerKey(value: string): string {
+export function normalizeCareerKey(value: string): string {
   return (value || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -205,8 +205,10 @@ function normalizeCareerKey(value: string): string {
 export function getUserCareers(user: Pick<PortalUser, 'carrera' | 'carreras'>): string[] {
   const raw =
     user.carreras && user.carreras.length > 0
-      ? [user.carrera, ...user.carreras]
-      : [user.carrera];
+      ? user.carreras
+      : user.carrera
+        ? [user.carrera]
+        : [];
   const seen = new Set<string>();
   const result: string[] = [];
   for (const item of raw) {

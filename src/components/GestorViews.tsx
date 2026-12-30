@@ -38,6 +38,8 @@ import {
   PortalState,
   PortalUser,
   UserRole,
+  getUserCareers,
+  normalizeCareerKey,
 } from '../types';
 
 type StringCatalogKey = Exclude<keyof PortalCatalogs, 'materias'>;
@@ -1468,8 +1470,24 @@ export function GestorViews({
   // USUARIOS — Sin Año; clic en un usuario permite editar toda su información
   // ------------------------------------------------------------------
   if (tab === 'usuarios') {
+    const dedupeCareers = (list: string[]): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const item of list) {
+        const trimmed = (item || '').trim();
+        if (!trimmed) continue;
+        const key = normalizeCareerKey(trimmed);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push(trimmed);
+      }
+      return out;
+    };
+
     const handleAddExtraCarrera = (carrera: string) => {
-      if (!carrera || carrera === uCarrera || uCarrerasExtra.includes(carrera)) return;
+      const targetKey = normalizeCareerKey(carrera);
+      if (!targetKey || targetKey === normalizeCareerKey(uCarrera)) return;
+      if (uCarrerasExtra.some((item) => normalizeCareerKey(item) === targetKey)) return;
       setUCarrerasExtra((prev) => [...prev, carrera]);
     };
 
@@ -1478,14 +1496,15 @@ export function GestorViews({
       if (!uNombre.trim() || !uUsuario.trim() || uClave.length < 4) return;
       const prefix =
         uRole === UserRole.ALUMNO ? 'UPR-2026' : uRole === UserRole.DOCENTE ? 'DOC' : 'ADM';
-      const allCarreras = Array.from(new Set([uCarrera, ...uCarrerasExtra].filter(Boolean)));
+      const primaryCarrera = uCarrera || state.catalogs.carreras[0] || 'Dirección Académica';
+      const allCarreras = dedupeCareers([primaryCarrera, ...uCarrerasExtra]);
       await onCreateUser(
         {
           nombre: uNombre.trim(),
           usuario: uUsuario.trim().toLowerCase(),
           email: uEmail.trim() || '',
           codigo: `${prefix}-${String(Math.floor(100 + Math.random() * 899))}`,
-          carrera: uCarrera || state.catalogs.carreras[0] || 'Dirección Académica',
+          carrera: primaryCarrera,
           carreras: allCarreras,
           role: uRole,
           telefono: '',
@@ -1507,15 +1526,20 @@ export function GestorViews({
     };
 
     const openEditUser = (u: PortalUser) => {
-      const list = u.carreras && u.carreras.length > 0 ? u.carreras : [u.carrera];
+      const list = getUserCareers(u);
+      const primaryCarrera =
+        list.find((c) => normalizeCareerKey(c) === normalizeCareerKey(u.carrera)) ||
+        list[0] ||
+        u.carrera;
+      const primaryKey = normalizeCareerKey(primaryCarrera);
       setEditingUser({
         id: u.id,
         nombre: u.nombre,
         usuario: u.usuario,
         email: u.email,
         role: u.role,
-        carrera: u.carrera,
-        carrerasExtra: list.filter((c) => c !== u.carrera),
+        carrera: primaryCarrera,
+        carrerasExtra: list.filter((c) => normalizeCareerKey(c) !== primaryKey),
         newPassword: '',
       });
     };
@@ -1523,9 +1547,7 @@ export function GestorViews({
     const handleSaveEditedUser = async (event: FormEvent) => {
       event.preventDefault();
       if (!editingUser || !editingUser.nombre.trim() || !editingUser.usuario.trim()) return;
-      const allCarreras = Array.from(
-        new Set([editingUser.carrera, ...editingUser.carrerasExtra].filter(Boolean)),
-      );
+      const allCarreras = dedupeCareers([editingUser.carrera, ...editingUser.carrerasExtra]);
       await onUpdateUser(
         editingUser.id,
         {
@@ -1653,7 +1675,13 @@ export function GestorViews({
             helperText="Usa + para añadir una nueva carrera o la papelera para quitarla."
             value={uCarrera}
             options={state.catalogs.carreras}
-            onChange={setUCarrera}
+            onChange={(val) => {
+              setUCarrera(val);
+              const nextKey = normalizeCareerKey(val);
+              setUCarrerasExtra((prev) =>
+                prev.filter((item) => normalizeCareerKey(item) !== nextKey),
+              );
+            }}
             onAddOption={(val) => onAddCatalogOption('carreras', val)}
             onRemoveOption={(val) => onRemoveCatalogOption('carreras', val)}
             addPlaceholder="Nueva carrera o facultad"
@@ -1669,16 +1697,23 @@ export function GestorViews({
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   {state.catalogs.carreras
-                    .filter((c) => c !== uCarrera)
+                    .filter((c) => normalizeCareerKey(c) !== normalizeCareerKey(uCarrera))
                     .map((carrera) => {
-                      const selected = uCarrerasExtra.includes(carrera);
+                      const selected = uCarrerasExtra.some(
+                        (item) => normalizeCareerKey(item) === normalizeCareerKey(carrera),
+                      );
                       return (
                         <button
                           key={carrera}
                           type="button"
                           onClick={() =>
                             selected
-                              ? setUCarrerasExtra((prev) => prev.filter((item) => item !== carrera))
+                              ? setUCarrerasExtra((prev) =>
+                                  prev.filter(
+                                    (item) =>
+                                      normalizeCareerKey(item) !== normalizeCareerKey(carrera),
+                                  ),
+                                )
                               : handleAddExtraCarrera(carrera)
                           }
                           className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
@@ -1711,9 +1746,7 @@ export function GestorViews({
             new Set(
               [
                 ...state.catalogs.carreras,
-                ...state.users.flatMap((u) =>
-                  u.carreras && u.carreras.length > 0 ? u.carreras : [u.carrera],
-                ),
+                ...state.users.flatMap((u) => getUserCareers(u)),
               ].filter(Boolean),
             ),
           );
@@ -1725,8 +1758,11 @@ export function GestorViews({
 
           const filteredUsers = state.users.filter((u) => {
             if (usuarioFilterRol !== 'todos' && u.role !== usuarioFilterRol) return false;
-            const list = u.carreras && u.carreras.length > 0 ? u.carreras : [u.carrera];
-            if (usuarioFilterCarrera !== 'todas' && !list.includes(usuarioFilterCarrera)) {
+            const list = getUserCareers(u);
+            if (
+              usuarioFilterCarrera !== 'todas' &&
+              !list.some((c) => normalizeCareerKey(c) === normalizeCareerKey(usuarioFilterCarrera))
+            ) {
               return false;
             }
             const term = usuarioFilterSearch.trim().toLowerCase();
@@ -1850,8 +1886,7 @@ export function GestorViews({
                       </tr>
                     ) : (
                       filteredUsers.map((u) => {
-                        const carrerasList =
-                          u.carreras && u.carreras.length > 0 ? u.carreras : [u.carrera];
+                        const carrerasList = getUserCareers(u);
                         return (
                           <tr
                             key={u.id}
@@ -2012,7 +2047,16 @@ export function GestorViews({
                   label="Carrera o área principal"
                   value={editingUser.carrera}
                   options={state.catalogs.carreras}
-                  onChange={(val) => setEditingUser({ ...editingUser, carrera: val })}
+                  onChange={(val) => {
+                    const nextKey = normalizeCareerKey(val);
+                    setEditingUser({
+                      ...editingUser,
+                      carrera: val,
+                      carrerasExtra: editingUser.carrerasExtra.filter(
+                        (c) => normalizeCareerKey(c) !== nextKey,
+                      ),
+                    });
+                  }}
                   onAddOption={(val) => onAddCatalogOption('carreras', val)}
                   onRemoveOption={(val) => onRemoveCatalogOption('carreras', val)}
                 />
@@ -2027,9 +2071,14 @@ export function GestorViews({
                       </label>
                       <div className="flex flex-wrap gap-2">
                         {state.catalogs.carreras
-                          .filter((c) => c !== editingUser.carrera)
+                          .filter(
+                            (c) =>
+                              normalizeCareerKey(c) !== normalizeCareerKey(editingUser.carrera),
+                          )
                           .map((carrera) => {
-                            const selected = editingUser.carrerasExtra.includes(carrera);
+                            const selected = editingUser.carrerasExtra.some(
+                              (c) => normalizeCareerKey(c) === normalizeCareerKey(carrera),
+                            );
                             return (
                               <button
                                 key={carrera}
@@ -2038,7 +2087,10 @@ export function GestorViews({
                                   setEditingUser({
                                     ...editingUser,
                                     carrerasExtra: selected
-                                      ? editingUser.carrerasExtra.filter((c) => c !== carrera)
+                                      ? editingUser.carrerasExtra.filter(
+                                          (c) =>
+                                            normalizeCareerKey(c) !== normalizeCareerKey(carrera),
+                                        )
                                       : [...editingUser.carrerasExtra, carrera],
                                   })
                                 }
@@ -2499,8 +2551,7 @@ export function GestorViews({
     new Set(
       [
         ...state.catalogs.carreras,
-        ...alumnos.flatMap((a) => (a.carreras && a.carreras.length > 0 ? a.carreras : [a.carrera])),
-        ...state.registros.map((r) => r.carrera),
+        ...alumnos.flatMap((a) => getUserCareers(a)),
       ].filter(Boolean),
     ),
   );
@@ -2510,22 +2561,16 @@ export function GestorViews({
 
   const filteredAlumnos = alumnos
     .map((alumno) => {
-      const carrerasList = Array.from(
-        new Set(
-          [
-            ...(alumno.carreras && alumno.carreras.length > 0
-              ? alumno.carreras
-              : [alumno.carrera]),
-            ...state.registros
-              .filter((r) => r.userId === alumno.id)
-              .map((r) => r.carrera),
-          ].filter(Boolean),
-        ),
-      );
+      const carrerasList = getUserCareers(alumno);
       return { alumno, carrerasList };
     })
     .filter(({ alumno, carrerasList }) => {
-      if (registroFilterCarrera !== 'todas' && !carrerasList.includes(registroFilterCarrera)) {
+      if (
+        registroFilterCarrera !== 'todas' &&
+        !carrerasList.some(
+          (c) => normalizeCareerKey(c) === normalizeCareerKey(registroFilterCarrera),
+        )
+      ) {
         return false;
       }
       const term = registroFilterSearch.trim().toLowerCase();
