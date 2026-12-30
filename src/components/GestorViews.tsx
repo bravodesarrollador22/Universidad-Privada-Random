@@ -880,25 +880,55 @@ export function GestorViews({
             (cursoFilterEstado !== 'todos' ? 1 : 0) +
             (cursoFilterVisibilidad !== 'todos' ? 1 : 0);
 
-          const filteredCursos = [...state.cursos].reverse().filter((c) => {
-            if (cursoFilterCarrera !== 'todas' && c.carrera !== cursoFilterCarrera) return false;
-            if (cursoFilterAnio !== 'todos' && c.anio !== cursoFilterAnio) return false;
-            if (cursoFilterMes !== 'todos' && c.mes !== cursoFilterMes) return false;
-            if (cursoFilterDocente !== 'todos' && c.docente !== cursoFilterDocente) return false;
-            if (cursoFilterEstado !== 'todos' && c.estadoCurso !== cursoFilterEstado) return false;
-            if (cursoFilterVisibilidad === 'visibles' && !c.publicado) return false;
-            if (cursoFilterVisibilidad === 'ocultos' && c.publicado) return false;
-            const term = cursoFilterSearch.trim().toLowerCase();
-            if (term) {
-              return (
-                c.codigo.toLowerCase().includes(term) ||
-                c.nombre.toLowerCase().includes(term) ||
-                c.docente.toLowerCase().includes(term) ||
-                c.carrera.toLowerCase().includes(term)
-              );
+          const activeUsersByCourse = new Map<string, Set<string>>();
+          for (const r of state.registros) {
+            if (r.estado === 'retirado' || r.estadoDocente === 'retirado') continue;
+            let set = activeUsersByCourse.get(r.cursoId);
+            if (!set) {
+              set = new Set<string>();
+              activeUsersByCourse.set(r.cursoId, set);
             }
-            return true;
-          });
+            set.add(r.userId);
+          }
+
+          const getEnrolledCount = (c: Curso) =>
+            Math.max(c.inscritos || 0, activeUsersByCourse.get(c.id)?.size || 0);
+
+          const filteredCursos = [...state.cursos]
+            .reverse()
+            .filter((c) => {
+              if (cursoFilterCarrera !== 'todas' && c.carrera !== cursoFilterCarrera) return false;
+              if (cursoFilterAnio !== 'todos' && c.anio !== cursoFilterAnio) return false;
+              if (cursoFilterMes !== 'todos' && c.mes !== cursoFilterMes) return false;
+              if (cursoFilterDocente !== 'todos' && c.docente !== cursoFilterDocente) return false;
+              if (cursoFilterEstado !== 'todos' && c.estadoCurso !== cursoFilterEstado) return false;
+              if (cursoFilterVisibilidad === 'visibles' && !c.publicado) return false;
+              if (cursoFilterVisibilidad === 'ocultos' && c.publicado) return false;
+              const term = cursoFilterSearch.trim().toLowerCase();
+              if (term) {
+                return (
+                  c.codigo.toLowerCase().includes(term) ||
+                  c.nombre.toLowerCase().includes(term) ||
+                  c.docente.toLowerCase().includes(term) ||
+                  c.carrera.toLowerCase().includes(term)
+                );
+              }
+              return true;
+            })
+            .sort((a, b) => {
+              const countA = getEnrolledCount(a);
+              const countB = getEnrolledCount(b);
+              const hasA = countA > 0;
+              const hasB = countB > 0;
+              const priority = (c: Curso, hasStudents: boolean) => {
+                if (!hasStudents) return 2;
+                return c.estadoCurso === 'no_iniciado' ? 0 : 1;
+              };
+              const pDiff = priority(a, hasA) - priority(b, hasB);
+              if (pDiff !== 0) return pDiff;
+              if (hasA && hasB && countB !== countA) return countB - countA;
+              return 0;
+            });
 
           const clearCursosFilters = () => {
             setCursoFilterSearch('');
@@ -1066,6 +1096,7 @@ export function GestorViews({
                   filteredCursos.map((c) => {
                     const st = COURSE_STATUS_META[c.estadoCurso];
                     const isConcluido = c.estadoCurso === 'concluido';
+                    const enrolledCount = getEnrolledCount(c);
                     return (
                       <div
                         key={c.id}
@@ -1085,8 +1116,14 @@ export function GestorViews({
                           </p>
                           <p className="text-xs text-slate-600 dark:text-slate-400">
                             {c.docente} · {c.horario} ·{' '}
-                            <span className="font-mono tabular-nums">
-                              {c.inscritos}/{c.cupos} cupos
+                            <span
+                              className={`font-mono tabular-nums ${
+                                enrolledCount > 0
+                                  ? 'font-semibold text-[#162642] dark:text-[#d9bb73]'
+                                  : ''
+                              }`}
+                            >
+                              {enrolledCount}/{c.cupos} cupos
                             </span>
                           </p>
                         </button>
