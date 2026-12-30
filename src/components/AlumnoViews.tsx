@@ -11,6 +11,8 @@ import {
   Registro,
   SCORE_LIMITS,
   calcularResumenNotas,
+  getUserCareers,
+  isCareerAssignedToUser,
   normalizeDetalleArray,
   sortByAcademicYear,
 } from '../types';
@@ -86,14 +88,23 @@ export function AlumnoViews({
     () => state.noticias.filter((n) => n.publicado),
     [state.noticias],
   );
+  const assignedCarreras = useMemo(
+    () => getUserCareers(user),
+    [user.carrera, user.carreras],
+  );
+
   const publishedCursos = useMemo(
-    () => sortByAcademicYear(state.cursos.filter((c) => c.publicado)),
-    [state.cursos],
+    () =>
+      sortByAcademicYear(
+        state.cursos.filter((c) => c.publicado && isCareerAssignedToUser(user, c.carrera)),
+      ),
+    [state.cursos, user.carrera, user.carreras],
   );
   const myRegistros = useMemo(() => {
     const byCourse = new Map<string, Registro>();
     for (const r of state.registros) {
       if (r.userId !== user.id) continue;
+      if (!isCareerAssignedToUser(user, r.carrera)) continue;
       const existing = byCourse.get(r.cursoId);
       if (!existing) {
         byCourse.set(r.cursoId, r);
@@ -107,7 +118,7 @@ export function AlumnoViews({
       }
     }
     return sortByAcademicYear(Array.from(byCourse.values()));
-  }, [state.registros, user.id]);
+  }, [state.registros, user.id, user.carrera, user.carreras]);
 
   const carrerasEnMisRegistros = useMemo(
     () => Array.from(new Set(myRegistros.map((r) => r.carrera))),
@@ -288,10 +299,15 @@ export function AlumnoViews({
   // REGISTRO HISTORICO — Carrera + Año; Nota Final + botón Ver notas
   // ------------------------------------------------------------------
   if (tab === 'historico') {
+    const effectiveHistCarrera =
+      histCarreraFilter === 'todas' || carrerasEnMisRegistros.includes(histCarreraFilter)
+        ? histCarreraFilter
+        : 'todas';
+
     const aniosParaCarrera = Array.from(
       new Set(
         myRegistros
-          .filter((r) => histCarreraFilter === 'todas' || r.carrera === histCarreraFilter)
+          .filter((r) => effectiveHistCarrera === 'todas' || r.carrera === effectiveHistCarrera)
           .map((r) => r.anio),
       ),
     );
@@ -305,7 +321,7 @@ export function AlumnoViews({
         myRegistros
           .filter(
             (r) =>
-              (histCarreraFilter === 'todas' || r.carrera === histCarreraFilter) &&
+              (effectiveHistCarrera === 'todas' || r.carrera === effectiveHistCarrera) &&
               (effectiveAnioFilter === 'todos' || r.anio === effectiveAnioFilter),
           )
           .map((r) => r.mes)
@@ -321,7 +337,7 @@ export function AlumnoViews({
       (histEstadoFilter !== 'todos' ? 1 : 0);
 
     const filtered = myRegistros.filter((r) => {
-      if (histCarreraFilter !== 'todas' && r.carrera !== histCarreraFilter) return false;
+      if (effectiveHistCarrera !== 'todas' && r.carrera !== effectiveHistCarrera) return false;
       if (effectiveAnioFilter !== 'todos' && r.anio !== effectiveAnioFilter) return false;
       if (effectiveHistMes !== 'todos' && r.mes !== effectiveHistMes) return false;
       if (histEstadoFilter !== 'todos' && getVisibleStatusForStudent(r) !== histEstadoFilter) {
@@ -374,7 +390,7 @@ export function AlumnoViews({
                 </label>
                 <select
                   id="hist-carrera-filter"
-                  value={histCarreraFilter}
+                  value={effectiveHistCarrera}
                   onChange={(e) => {
                     setHistCarreraFilter(e.target.value);
                     setHistAnioFilter('todos');
@@ -982,10 +998,15 @@ export function AlumnoViews({
       .map((r) => [r.cursoId, r]),
   );
 
+  const effectiveRegCarrera =
+    regCarreraFilter === 'todas' || carrerasEnCursosPublicados.includes(regCarreraFilter)
+      ? regCarreraFilter
+      : 'todas';
+
   const aniosCursosParaCarrera = Array.from(
     new Set(
       publishedCursos
-        .filter((c) => regCarreraFilter === 'todas' || c.carrera === regCarreraFilter)
+        .filter((c) => effectiveRegCarrera === 'todas' || c.carrera === effectiveRegCarrera)
         .map((c) => c.anio),
     ),
   );
@@ -999,7 +1020,7 @@ export function AlumnoViews({
       publishedCursos
         .filter(
           (c) =>
-            (regCarreraFilter === 'todas' || c.carrera === regCarreraFilter) &&
+            (effectiveRegCarrera === 'todas' || c.carrera === effectiveRegCarrera) &&
             (effectiveRegAnio === 'todos' || c.anio === effectiveRegAnio),
         )
         .map((c) => c.mes)
@@ -1026,7 +1047,7 @@ export function AlumnoViews({
     (regInscripcionFilter !== 'todas' ? 1 : 0);
 
   const filteredCursos = publishedCursos.filter((c) => {
-    if (regCarreraFilter !== 'todas' && c.carrera !== regCarreraFilter) return false;
+    if (effectiveRegCarrera !== 'todas' && c.carrera !== effectiveRegCarrera) return false;
     if (effectiveRegAnio !== 'todos' && c.anio !== effectiveRegAnio) return false;
     if (effectiveRegMes !== 'todos' && c.mes !== effectiveRegMes) return false;
     if (effectiveRegDocente !== 'todos' && c.docente !== effectiveRegDocente) return false;
@@ -1071,7 +1092,7 @@ export function AlumnoViews({
             </label>
             <select
               id="reg-carrera-filter"
-              value={regCarreraFilter}
+              value={effectiveRegCarrera}
               onChange={(e) => {
                 setRegCarreraFilter(e.target.value);
                 setRegAnioFilter('todos');
@@ -1244,7 +1265,11 @@ export function AlumnoViews({
         <div className="divide-y divide-[#e4dccb] dark:divide-[#1e2d48] border border-[#e4dccb] dark:border-[#1e2d48] rounded-xl overflow-hidden">
           {filteredCursos.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400 bg-white dark:bg-[#121c30]">
-              No hay materias disponibles para los filtros seleccionados.
+              {assignedCarreras.length === 0
+                ? 'Aún no tienes carreras asignadas. Contacta al Gestor académico.'
+                : publishedCursos.length === 0
+                  ? `No hay materias disponibles para tus carreras registradas (${assignedCarreras.join(' · ')}).`
+                  : 'No hay materias disponibles para los filtros seleccionados.'}
             </div>
           ) : (
             filteredCursos.map((curso) => {

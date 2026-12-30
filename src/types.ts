@@ -194,6 +194,41 @@ export function sortByAcademicYear<T extends { anio: string }>(items: T[]): T[] 
     .sort((a, b) => getAcademicYearOrder(a.anio) - getAcademicYearOrder(b.anio));
 }
 
+function normalizeCareerKey(value: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function getUserCareers(user: Pick<PortalUser, 'carrera' | 'carreras'>): string[] {
+  const raw =
+    user.carreras && user.carreras.length > 0
+      ? [user.carrera, ...user.carreras]
+      : [user.carrera];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    const trimmed = (item || '').trim();
+    if (!trimmed) continue;
+    const key = normalizeCareerKey(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export function isCareerAssignedToUser(
+  user: Pick<PortalUser, 'carrera' | 'carreras'>,
+  carrera: string,
+): boolean {
+  const target = normalizeCareerKey(carrera);
+  if (!target) return false;
+  return getUserCareers(user).some((c) => normalizeCareerKey(c) === target);
+}
+
 export function clampScore(value: number, max: number): number {
   if (!Number.isFinite(value) || value < 0) return 0;
   if (value > max) return max;

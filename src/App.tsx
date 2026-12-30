@@ -59,6 +59,7 @@ import {
   Registro,
   SolicitudModificacion,
   UserRole,
+  isCareerAssignedToUser,
 } from './types';
 import { ParsedCourseRow, UNASSIGNED_LABEL } from './utils/courseSpreadsheet';
 
@@ -461,7 +462,16 @@ function PortalApp() {
     updated: Pick<PortalUser, 'nombre' | 'carrera' | 'telefono' | 'avatarStyle' | 'avatarColor'>,
   ) => {
     if (!currentUser) return;
-    const nextUser: PortalUser = { ...currentUser, ...updated };
+    const nextUser: PortalUser =
+      currentUser.role === UserRole.ALUMNO
+        ? {
+            ...currentUser,
+            nombre: updated.nombre,
+            telefono: updated.telefono,
+            avatarStyle: updated.avatarStyle,
+            avatarColor: updated.avatarColor,
+          }
+        : { ...currentUser, ...updated };
     setCurrentUser(nextUser);
     persistState((prev) => ({
       ...prev,
@@ -478,6 +488,7 @@ function PortalApp() {
 
   const handleEnrollCourse = (curso: Curso) => {
     if (!currentUser || !stateRef.current) return;
+    if (!isCareerAssignedToUser(currentUser, curso.carrera)) return;
     const current = stateRef.current;
     const alreadyActive = current.registros.some(
       (r) =>

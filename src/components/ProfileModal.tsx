@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { X } from 'lucide-react';
-import { PortalUser } from '../types';
+import { PortalUser, UserRole, getUserCareers } from '../types';
 
 const AVATAR_COLORS = ['#162642', '#4c1d4c', '#b89038', '#166534', '#2a5a78', '#96261d'];
 
@@ -70,15 +70,29 @@ export function ProfileModal({ user, onClose, onSave }: ProfileModalProps) {
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Carrera o unidad académica
+              {user.role === UserRole.ALUMNO ? 'Carreras registradas' : 'Carrera o unidad académica'}
             </label>
-            <input
-              type="text"
-              value={carrera}
-              onChange={(e) => setCarrera(e.target.value)}
-              maxLength={120}
-              className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#162642]/40"
-            />
+            {user.role === UserRole.ALUMNO ? (
+              <div className="space-y-1">
+                <input
+                  type="text"
+                  value={getUserCareers(user).join(' · ') || 'Sin carrera asignada'}
+                  readOnly
+                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0c1322]/60 text-sm text-slate-600 dark:text-slate-400 cursor-not-allowed"
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Asignadas por el Gestor académico.
+                </p>
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={carrera}
+                onChange={(e) => setCarrera(e.target.value)}
+                maxLength={120}
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0c1322] text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#162642]/40"
+              />
+            )}
           </div>
 
           <div>
